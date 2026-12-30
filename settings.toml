@@ -11,6 +11,7 @@ foreground = '#DAE3EF'
 accent = '#62D6C2'
 restore_sessions = true # restore saved windows on first normal launch
 copy_on_select = false
+ctrl_o_preview = true   # local shells only, ignored in full-screen apps
 ctrl_v_paste = true     # false passes Ctrl+V to the foreground program
 
 # Uncomment and edit to add an SSH / SFTP profile. Never put passwords here.

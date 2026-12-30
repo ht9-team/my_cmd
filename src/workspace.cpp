@@ -2,6 +2,7 @@
 #include "settings.hpp"
 #include "remote.hpp"
 #include <objbase.h>
+#include <ktmw32.h>
 #include <shlobj.h>
 #include <toml++/toml.hpp>
 #include <fstream>
@@ -38,13 +39,11 @@ std::string serialize(const Snapshot& state) {
     out<<data;
     return out.str();
 }
-Snapshot load(const fs::path& file) {
+constexpr size_t MaxBytes=2*1024*1024;
+Snapshot parseSnapshot(const toml::table& data) {
     auto invalid=[] { throw std::runtime_error("无法读取窗口记录"); };
-    if (fs::file_size(file)>2*1024*1024) invalid();
-    std::ifstream in(file,std::ios::binary);
-    auto data=toml::parse(in);
     auto tabs=data["tabs"].as_array();
-    if (data["version"].value_or(0)!=1 || !tabs || tabs->empty() || tabs->size()>128) invalid();
+    if (data["version"].value_or(0)!=1 || !tabs || tabs->empty() || tabs->size()>MaxTabs) invalid();
     Snapshot result;
     result.current=std::clamp(data["current"].value_or(0),0,int(tabs->size())-1);
     result.maximized=data["maximized"].value_or(false);
@@ -55,7 +54,7 @@ Snapshot load(const fs::path& file) {
     size_t panes=0;
     for (auto& tab:*tabs) {
         auto nodes=toml::node_view{tab}["nodes"].as_array();
-        if (!nodes || nodes->empty() || nodes->size()>31) invalid();
+        if (!nodes || nodes->empty() || nodes->size()>2*MaxPerTab-1) invalid();
         auto& out=result.tabs.emplace_back();
         int needed=1;
         for (auto& nodeValue:*nodes) {
@@ -69,7 +68,7 @@ Snapshot load(const fs::path& file) {
                 if (!std::isfinite(ratio)) invalid();
                 node.ratio=float(std::clamp(ratio,0.1,0.9));
             } else {
-                if (++panes>256) invalid();
+                if (++panes>MaxPanes) invalid();
                 --needed;
                 node.focused=item["focus"].value_or(false);
                 node.shell=ShellKind(std::clamp(item["shell"].value_or(0),0,int(ShellKind::remote)));
@@ -80,6 +79,20 @@ Snapshot load(const fs::path& file) {
         if (needed) invalid();
     }
     return result;
+}
+fs::path backup(fs::path path) { return path.replace_extension(L".bak"); }
+Snapshot load(const fs::path& path) {
+    auto read=[](const fs::path& p) {
+        if (fs::file_size(p)>MaxBytes) throw std::runtime_error("窗口记录过大");
+        std::ifstream in(p,std::ios::binary);
+        return parseSnapshot(toml::parse(in));
+    };
+    try { return read(path); }
+    catch (const std::exception&) {
+        auto state=read(backup(path));
+        state.recovered=true;
+        return state;
+    }
 }
 bool validId(const std::wstring& id) {
     GUID value{};
@@ -122,14 +135,16 @@ std::vector<std::wstring> Workspace::inactive(bool onlyIfFirst) const {
         auto id=path.stem().wstring();
         if (!validId(id)) continue;
         if (path.extension()==L".lock" && onlyIfFirst && busy(path)) return {};
-        if (path.extension()!=L".toml" || path==file || !entry.is_regular_file()) continue;
+        if ((path.extension()!=L".toml" && path.extension()!=L".bak") ||
+            path==file || (!file.empty() && path==backup(file)) || !entry.is_regular_file()) continue;
         if (busy(root/(id+L".lock"))) continue;
         result.push_back(id);
     }
     std::sort(result.begin(),result.end());
+    result.erase(std::unique(result.begin(),result.end()),result.end());
     return result;
 }
-bool Workspace::begin(bool resume,const std::wstring& id,Snapshot& saved) {
+bool Workspace::begin(bool resume,const std::wstring& id,Snapshot& saved,bool explicitRestore) {
     wchar_t local[32768]{};
     auto n=GetEnvironmentVariableW(L"LOCALAPPDATA",local,32768);
     if (!n || n>=32768) throw std::runtime_error("无法获取本机用户目录");
@@ -138,14 +153,18 @@ bool Workspace::begin(bool resume,const std::wstring& id,Snapshot& saved) {
     if (!id.empty()) {
         if (!claim(id)) return false;
         saved=load(file);
+        previous=serialize(saved);
+        repair=saved.recovered;
         return true;
     }
-    auto ids=resume?inactive(true):std::vector<std::wstring>{};
+    auto ids=resume?inactive(!explicitRestore):std::vector<std::wstring>{};
     for (auto& candidate:ids) {
         Snapshot parsed;
         try { parsed=load(root/(candidate+L".toml")); } catch (...) { continue; }
         if (!claim(candidate)) break;
         saved=std::move(parsed);
+        previous=serialize(saved);
+        repair=saved.recovered;
         return true;
     }
     GUID value{};
@@ -163,10 +182,7 @@ int Workspace::reopen() const {
     }
     return count;
 }
-void Workspace::save(const Snapshot& state) {
-    if (!enabled() || state.tabs.empty()) return;
-    auto text=serialize(state);
-    if (text==previous) return;
+static void writeAtomic(const fs::path& file,const std::string& text) {
     auto temp=file;
     temp+=L".tmp";
     HANDLE f=CreateFileW(temp.c_str(),GENERIC_WRITE,0,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
@@ -178,10 +194,21 @@ void Workspace::save(const Snapshot& state) {
         DeleteFileW(temp.c_str());
         throw std::runtime_error("无法保存窗口记录");
     }
+}
+void Workspace::save(const Snapshot& state) {
+    if (!enabled() || state.tabs.empty()) return;
+    auto text=serialize(state);
+    if (!repair && text==previous) return;
+    if (text.size()>MaxBytes) throw std::runtime_error("窗口记录超过 2 MiB，请减少标签或分屏");
+    // Never replace either known-good copy with a snapshot our reader rejects.
+    (void)parseSnapshot(toml::parse(text));
+    if (!repair) writeAtomic(backup(file),previous.empty()?text:previous);
+    writeAtomic(file,text);
     previous=std::move(text);
+    repair=false;
 }
 void Workspace::discard() {
-    if (enabled()) DeleteFileW(file.c_str());
+    if (enabled()) { DeleteFileW(backup(file).c_str()); DeleteFileW(file.c_str()); }
     previous.clear();
 }
 
@@ -191,22 +218,23 @@ constexpr wchar_t owner[]=L"HT9.MyCmd.v1";
 struct Key {
     HKEY key=nullptr;
     ~Key() { if (key) RegCloseKey(key); }
+    std::wstring get(const wchar_t* name) const {
+        DWORD bytes=0;
+        if (RegGetValueW(key,nullptr,name,RRF_RT_REG_SZ,nullptr,nullptr,&bytes)!=ERROR_SUCCESS ||
+            !bytes || bytes>131072) return {};
+        std::wstring value(bytes/sizeof(wchar_t)+1,0);
+        if (RegGetValueW(key,nullptr,name,RRF_RT_REG_SZ,nullptr,value.data(),&bytes)!=ERROR_SUCCESS) return {};
+        value.resize(wcslen(value.c_str()));
+        return value;
+    }
     void set(const wchar_t* name,const std::wstring& value) {
         if (RegSetValueExW(key,name,0,REG_SZ,reinterpret_cast<const BYTE*>(value.c_str()),
                            DWORD((value.size()+1)*sizeof(wchar_t)))!=ERROR_SUCCESS)
             throw std::runtime_error("无法写入当前用户注册表");
     }
 };
-bool owned(const std::wstring& path) {
-    wchar_t value[64]{};
-    DWORD bytes=sizeof(value);
-    return RegGetValueW(HKEY_CURRENT_USER,path.c_str(),L"MyCmdOwner",RRF_RT_REG_SZ,nullptr,value,&bytes)
-            ==ERROR_SUCCESS && std::wstring_view(value)==owner;
-}
 struct Verb { std::wstring path,label,arguments; };
-}
-bool integrationInstalled() { return owned(appPath); }
-void setIntegration(bool install) {
+std::vector<Verb> entries() {
     const std::wstring base=LR"(Software\Classes\)";
     std::vector<Verb> verbs{{appPath,L"",L""}};
     for (auto folder:{L"Directory",L"Directory\\Background",L"Drive"}) {
@@ -217,33 +245,70 @@ void setIntegration(bool install) {
     for (auto ext:{L".md",L".markdown",L".txt",L".log",L".png",L".bmp",L".jpg",L".jpeg",L".gif",L".tif",L".tiff",L".ico"})
         verbs.push_back({base+L"SystemFileAssociations\\"+ext+LR"(\shell\MyCmdPreview)",
                          L"使用 My Cmd 预览",L"--view \"%1\""});
-    std::wstring exe=appExecutable().wstring();
-    for (const auto& verb:verbs) {
-        Key current;
-        auto result=RegOpenKeyExW(HKEY_CURRENT_USER,verb.path.c_str(),0,KEY_READ,&current.key);
-        if (result==ERROR_FILE_NOT_FOUND || result==ERROR_PATH_NOT_FOUND) continue;
-        if (install && (result!=ERROR_SUCCESS || !owned(verb.path)))
-            throw std::runtime_error("注册项已由其他程序使用，未修改");
+    return verbs;
+}
+struct Transaction {
+    HANDLE handle=CreateTransaction(nullptr,nullptr,0,0,0,0,nullptr);
+    ~Transaction() { if (handle!=INVALID_HANDLE_VALUE) CloseHandle(handle); }
+};
+}
+Integration integrationStatus() {
+    bool any=false,complete=true;
+    auto exe=appExecutable().wstring();
+    auto quoted=L"\""+exe+L"\"";
+    for (const auto& v:entries()) {
+        Key key;
+        if (RegOpenKeyExW(HKEY_CURRENT_USER,v.path.c_str(),0,KEY_READ,&key.key)!=ERROR_SUCCESS ||
+            key.get(L"MyCmdOwner")!=owner) { complete=false; continue; }
+        any=true;
+        if (v.arguments.empty()) { complete&=key.get(nullptr)==exe; continue; }
+        Key cmd;
+        if (key.get(nullptr)!=v.label || key.get(L"Icon")!=quoted ||
+            RegOpenKeyExW(key.key,L"command",0,KEY_READ,&cmd.key)!=ERROR_SUCCESS ||
+            cmd.get(nullptr)!=quoted+L" "+v.arguments) complete=false;
     }
-    for (const auto& verb:verbs) {
+    return complete?Integration::installed:any?Integration::partial:Integration::absent;
+}
+void setIntegration(bool install) {
+    // All verbs, including App Paths, change together. Closing an uncommitted
+    // transaction rolls it back even if an exception leaves the loop early.
+    Transaction tx;
+    if (tx.handle==INVALID_HANDLE_VALUE) throw std::runtime_error("无法启动注册表事务");
+    auto exe=appExecutable().wstring();
+    auto quoted=L"\""+exe+L"\"";
+    for (const auto& v:entries()) {
+        Key key;
         if (!install) {
-            if (owned(verb.path) && RegDeleteTreeW(HKEY_CURRENT_USER,verb.path.c_str())!=ERROR_SUCCESS)
-                throw std::runtime_error("无法移除 My Cmd 注册项");
+            auto rc=RegOpenKeyTransactedW(HKEY_CURRENT_USER,v.path.c_str(),0,KEY_READ,&key.key,tx.handle,nullptr);
+            if (rc==ERROR_FILE_NOT_FOUND || rc==ERROR_PATH_NOT_FOUND) continue;
+            if (rc!=ERROR_SUCCESS) throw std::runtime_error("无法检查当前用户注册项");
+            if (key.get(L"MyCmdOwner")!=owner) continue;
+            auto remove=[&](const std::wstring& path) {
+                auto result=RegDeleteKeyTransactedW(HKEY_CURRENT_USER,path.c_str(),0,0,tx.handle,nullptr);
+                if (result!=ERROR_SUCCESS && result!=ERROR_FILE_NOT_FOUND && result!=ERROR_PATH_NOT_FOUND)
+                    throw std::runtime_error("无法移除 My Cmd 注册项，已撤销操作");
+            };
+            if (!v.arguments.empty()) remove(v.path+L"\\command");
+            remove(v.path);
             continue;
         }
-        auto create=[](Key& key,const std::wstring& path) {
-            if (RegCreateKeyExW(HKEY_CURRENT_USER,path.c_str(),0,nullptr,0,KEY_WRITE,nullptr,&key.key,nullptr)!=ERROR_SUCCESS)
+        auto create=[&](Key& dest,const std::wstring& path) {
+            DWORD disposition=0;
+            if (RegCreateKeyTransactedW(HKEY_CURRENT_USER,path.c_str(),0,nullptr,0,KEY_READ|KEY_WRITE,
+                nullptr,&dest.key,&disposition,tx.handle,nullptr)!=ERROR_SUCCESS)
                 throw std::runtime_error("无法注册 My Cmd");
+            return disposition;
         };
-        Key key;
-        create(key,verb.path);
+        if (create(key,v.path)==REG_OPENED_EXISTING_KEY && key.get(L"MyCmdOwner")!=owner)
+            throw std::runtime_error("注册项已由其他程序使用，已撤销操作");
         key.set(L"MyCmdOwner",owner);
-        if (verb.arguments.empty()) { key.set(nullptr,exe); continue; }
-        key.set(nullptr,verb.label);
-        key.set(L"Icon",L"\""+exe+L"\",0");
+        if (v.arguments.empty()) { key.set(nullptr,exe); continue; }
+        key.set(nullptr,v.label);
+        key.set(L"Icon",quoted);
         Key command;
-        create(command,verb.path+L"\\command");
-        command.set(nullptr,L"\""+exe+L"\" "+verb.arguments);
+        create(command,v.path+L"\\command");
+        command.set(nullptr,quoted+L" "+v.arguments);
     }
+    if (!CommitTransaction(tx.handle)) throw std::runtime_error("无法提交注册表事务");
     SHChangeNotify(SHCNE_ASSOCCHANGED,SHCNF_IDLIST,nullptr,nullptr);
 }

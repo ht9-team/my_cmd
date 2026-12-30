@@ -499,13 +499,19 @@ static void checkWorkspace(const wchar_t* exe) {
         fallback.launch(exe,L"");
         fallback.type(L"title FALLBACK_OK");
         fallback.wait([&]{return fallback.caption().find(L"FALLBACK_OK")!=std::wstring::npos;},"Missing folder falls back to working shell");
+        fallback.send(WM_COMMAND,SaveAll);
+        fs::create_directory(missing);
+        fallback.send(WM_COMMAND,RetryDirectory);
+        fallback.wait([&]{return fallback.caption().find(L"[2/2]")!=std::wstring::npos;},"Retry offline directory");
+        check(fallback,missing);
+        fallback.send(WM_COMMAND,CloseTab);
         fallback.send(WM_COMMAND,CloseTab);
         fallback.window=nullptr;
         WaitForSingleObject(fallback.pi.hProcess,5000);
     }
     {
         App ps;
-        ps.launch(exe,L"powershell.exe");
+        ps.launch(exe,L"powershell.exe -NoLogo -NoProfile");
         ps.type(L"Set-Location -LiteralPath '"+two.wstring()+L"'; $host.UI.RawUI.WindowTitle='PS_READY'");
         ps.wait([&]{return ps.caption().find(L"PS_READY")!=std::wstring::npos;},"PowerShell location changed");
         ps.wait([&]{
@@ -527,6 +533,36 @@ static void checkWorkspace(const wchar_t* exe) {
         resumed.send(WM_COMMAND,CloseTab);
         resumed.window=nullptr;
         WaitForSingleObject(resumed.pi.hProcess,5000);
+    }
+    {
+        fs::remove(one/L"restored.txt");
+        auto copy=root/L"manual.exe";
+        fs::copy_file(exe,copy);
+        std::ofstream(root/L"settings.toml")<<"restore_sessions = false\n";
+        App manual;
+        manual.launch(copy.c_str(),L"--here \""+one.wstring()+L"\"");
+        manual.send(WM_COMMAND,SaveAll);
+        folder(manual,two,L"MANUAL_ONLY");
+        manual.send(WM_TIMER,4);
+        manual.send(WM_CLOSE,0);
+        manual.window=nullptr;
+        if (WaitForSingleObject(manual.pi.hProcess,5000)!=WAIT_OBJECT_0) throw std::runtime_error("Manual save close");
+        App verify;
+        verify.launch(exe,L"--restore");
+        check(verify,one);
+        verify.send(WM_CLOSE,0);
+        verify.window=nullptr;
+        if (WaitForSingleObject(verify.pi.hProcess,5000)!=WAIT_OBJECT_0) throw std::runtime_error("Close before recovery");
+        for (auto& f:fs::directory_iterator(sessions)) if (f.path().extension()==L".toml")
+            std::ofstream(f.path(),std::ios::trunc)<<"[truncated";
+        fs::remove(one/L"restored.txt");
+        App recovered;
+        recovered.launch(exe,L"");
+        check(recovered,one);
+        recovered.send(WM_COMMAND,CloseTab);
+        recovered.window=nullptr;
+        WaitForSingleObject(recovered.pi.hProcess,5000);
+        std::cout<<"Manual save stays manual and corrupted primary recovers from backup OK\n";
     }
     std::error_code ec;
     fs::remove_all(root,ec);

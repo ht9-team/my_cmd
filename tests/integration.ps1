@@ -13,8 +13,17 @@ function Invoke-MyCmdIntegration([string]$flag) {
 }
 if ($keys | Where-Object { Test-Path $_ }) { throw 'Runner registry is not isolated' }
 try {
+    # An unrelated key near the end must roll back all earlier writes.
+    New-Item -Path $keys[4] -Force | Out-Null
+    try {
+        $blocked = Start-Process -FilePath $exe -ArgumentList '--register' -PassThru -Wait
+        if (!$blocked.ExitCode -or (Test-Path $keys[0]) -or (Test-Path $keys[2])) { throw 'Registration rollback' }
+        if (!(Test-Path $keys[4])) { throw 'Foreign key removed' }
+    } finally { Remove-Item -LiteralPath $keys[4] -Recurse -Force }
     Invoke-MyCmdIntegration '--register'
+    Remove-Item -LiteralPath ($keys[2]+'\command') -Recurse -Force
     Invoke-MyCmdIntegration '--register'
+    Write-Host 'Conflict rollback and partial registration repair OK'
     foreach ($key in $keys) {
         if ((Get-ItemProperty $key).MyCmdOwner -ne 'HT9.MyCmd.v1') { throw "Missing owner $key" }
     }

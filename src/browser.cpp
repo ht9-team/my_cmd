@@ -55,21 +55,21 @@ void Browser::browse(const Path& requested) try {
         if (a.directory!=b.directory) return a.directory>b.directory;
         return _wcsicmp(a.path.c_str(),b.path.c_str())<0;
     });
+    int match=-1;
+    for (int i=0;i<int(result.size());++i) {
+        if (!directory && !_wcsicmp(path.c_str(),result[i].path.c_str())) { match=i; break; }
+        if (directory && !_wcsicmp(result[i].path.filename().c_str(),L"README.md")) match=i;
+    }
+    if (!directory && match<0) {
+        if (!fs::is_regular_file(path)) throw std::runtime_error("文件不存在或无法访问");
+        match=int(result.size());
+        result.push_back({path,false});
+    }
     folder=target;
     items=std::move(result);
     open=true;
     first=0;
     hover=-1;
-    int match=-1;
-    for (int i=0;i<int(items.size());++i) {
-        if (!directory && !_wcsicmp(path.c_str(),items[i].path.c_str())) { match=i; break; }
-        if (directory && !_wcsicmp(items[i].path.filename().c_str(),L"README.md")) match=i;
-    }
-    if (!directory && match<0) {
-        if (!fs::is_regular_file(path)) throw std::runtime_error("文件不存在或无法访问");
-        match=int(items.size());
-        items.push_back({path,false});
-    }
     select(match);
 } catch (const std::exception&) {
     if (!open) throw std::runtime_error("无法打开目录或文件");
@@ -212,7 +212,9 @@ Browser::Result Browser::key(HWND window,unsigned vk,bool ctrl,bool shift) {
 }
 Browser::Result Browser::mouse(HWND window,UINT msg,float x,float y) {
     auto hit=list.contains(x,y)?first+int((y-list.y)/(32*scale)):-1;
-    hover=hit>=int(items.size())?-1:hit;
+    int next=hit>=int(items.size())?-1:hit;
+    if (msg==WM_MOUSEMOVE && !dragging && hover==next) return Result::unchanged;
+    hover=next;
     if (msg==WM_LBUTTONUP && dragging) { dragging=false; ReleaseCapture(); }
     if (msg==WM_MOUSEMOVE && dragging) { panX+=x-prevX; panY+=y-prevY; prevX=x; prevY=y; }
     if (msg!=WM_LBUTTONDOWN && msg!=WM_LBUTTONDBLCLK) return Result::stay;
@@ -260,11 +262,11 @@ void Browser::measure(Renderer& r,float available,float until) {
         textFormat->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
         float maxHeight=size*s*1.36f;
         float padding=(table?10:code?14:0)*s;
-        float width=std::max(10*s,(available-row.offset)/std::max(1,int(b.cells.size()))-padding*2);
+        float cellWidth=std::max(10*s,(available-row.offset)/std::max(1,int(b.cells.size()))-padding*2);
         for (auto& part:b.cells) {
             Ptr<IDWriteTextLayout> layout;
             if (FAILED(r.fonts->CreateTextLayout(part.text.data(),UINT32(part.text.size()),textFormat.Get(),
-                                                 width,10000000.f,&layout))) {
+                                                 cellWidth,10000000.f,&layout))) {
                 throw std::runtime_error("排版失败");
             }
             for (auto& span:part.spans) {
@@ -309,8 +311,9 @@ void Browser::drawDocument(Renderer& r,const Settings& t) {
         if (y>=body.y+body.h) break;
         bool table=b.kind==Block::table,code=b.kind==Block::code;
         if (row.illustration) {
-            Ptr<ID2D1Bitmap> art;
-            if (SUCCEEDED(r.target->CreateBitmapFromWicBitmap(row.illustration.Get(),nullptr,&art)))
+            Ptr<ID2D1Bitmap> printed;
+            auto& art=r.printTarget?printed:row.cached;
+            if (art || SUCCEEDED(r.target->CreateBitmapFromWicBitmap(row.illustration.Get(),nullptr,&art)))
                 r.target->DrawBitmap(art.Get(),D2D1::RectF(x,y,x+row.imageWidth,y+row.h));
             continue;
         }
@@ -372,6 +375,11 @@ void Browser::drawImage(Renderer& r,const Settings& t) {
 }
 
 void Browser::draw(Renderer& r,Rect client,const Settings& t) {
+    if (generation!=r.generation) {
+        generation=r.generation;
+        bitmap.Reset();
+        for (auto& row:rows) row.cached.Reset();
+    }
     float s=r.scale,w=client.w,h=client.h;
     if (s!=scale) { scale=s; measured=0; }
     bool narrow=w<660*s;

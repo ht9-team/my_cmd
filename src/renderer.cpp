@@ -75,9 +75,11 @@ void Renderer::begin(HWND window,uint32_t background,HDC print,const SIZE* exten
                 windowTarget.Reset();
             }
         }
-        if (!windowTarget)
+        if (!windowTarget) {
+            ++generation;
             check(factory->CreateHwndRenderTarget(D2D1::RenderTargetProperties(),
                 D2D1::HwndRenderTargetProperties(window,size),windowTarget.GetAddressOf()));
+        }
         target=windowTarget.Get();
     }
     if (!brush) {

@@ -57,6 +57,7 @@ Settings loadSettings(const std::filesystem::path& path) {
     result.shell = wide(shell);
     result.font = wide(font);
     read("copy_on_select",result.copyOnSelect);
+    read("ctrl_o_preview",result.ctrlOPreview);
     read("ctrl_v_paste",result.ctrlVPaste);
     read("restore_sessions",result.restoreSessions);
     if (config.contains("remote")) {

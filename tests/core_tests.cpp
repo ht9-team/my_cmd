@@ -1,4 +1,5 @@
 #include "screen.hpp"
+#include "workspace.hpp"
 #include "keys.hpp"
 #include "document.hpp"
 #include "settings.hpp"
@@ -158,6 +159,46 @@ static void documents(const std::filesystem::path& path) {
     CHECK(rejected);
     std::filesystem::remove(path);
 }
+static void snapshots(const std::filesystem::path& root) {
+    namespace fs=std::filesystem;
+    CHECK(fs::create_directory(root));
+    CHECK(SetEnvironmentVariableW(L"LOCALAPPDATA",root.c_str()));
+    Snapshot state;
+    {
+        Workspace ws;
+        CHECK(ws.begin(false,{},state));
+        state.tabs={{SavedNode{}}};
+        state.tabs[0][0].directory=root;
+        ws.save(state);
+        auto invalid=state;
+        invalid.tabs.resize(MaxTabs+1,state.tabs[0]);
+        bool rejected=false;
+        try { ws.save(invalid); } catch (const std::exception&) { rejected=true; }
+        CHECK(rejected);
+        auto path=root/L"MyCmd"/L"Sessions";
+        fs::path file;
+        for (auto& e:fs::directory_iterator(path)) if (e.path().extension()==L".toml") file=e.path();
+        CHECK(!file.empty());
+        auto temp=file;
+        temp+=L".tmp";
+        CHECK(fs::create_directory(temp));
+        state.maximized=true;
+        rejected=false;
+        try { ws.save(state); } catch (const std::exception&) { rejected=true; }
+        CHECK(rejected);
+        fs::remove(temp);
+        ws.save(state);
+    }
+    {
+        Workspace ws;
+        Snapshot restored;
+        CHECK(ws.begin(true,{},restored));
+        CHECK(restored.tabs.size()==1 && restored.maximized && !restored.recovered);
+        ws.discard();
+    }
+    CHECK(fs::is_empty(root/L"MyCmd"/L"Sessions"));
+    fs::remove_all(root);
+}
 static void input() {
     CHECK(flattenPaste(L"一行\r\n   二行\n\n三行\r\n")==L"一行 二行 三行");
     CHECK(flattenPaste(L"\nhello\tworld\r\n")==L"hello\tworld");
@@ -195,6 +236,7 @@ int wmain(int argc,wchar_t** argv) {
         history();
         wrapAndSearch();
         input();
+        snapshots(path);
         std::cout<<"Parser, scrollback, keyboard, clipboard formatting and TOML tests passed\n";
     } catch(const std::exception& e) {
         std::cerr<<e.what()<<"\n";

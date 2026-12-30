@@ -11,6 +11,7 @@ class Browser {
     struct RowLayout {
         float y=0,h=0,offset=0,imageWidth=0;
         Ptr<IWICBitmap> illustration;
+        Ptr<ID2D1Bitmap> cached;
         std::vector<Ptr<IDWriteTextLayout>> cells;
     };
     std::vector<Item> items;
@@ -20,6 +21,7 @@ class Browser {
     Ptr<IWICBitmap> image;
     Ptr<ID2D1Bitmap> bitmap;
     UINT width=0,height=0;
+    size_t generation=0;
     size_t embeddedPixels=0,embeddedCount=0;
     int percent=100,index=-1,first=0,visible=1,hover=-1;
     bool source=false,dragging=false;
@@ -41,7 +43,7 @@ class Browser {
     void step(int by);
     void copy(HWND window,bool path);
 public:
-    enum class Result { stay,exit,terminal,pick };
+    enum class Result { unchanged,stay,exit,terminal,pick };
     bool open=false;
     const Path& directory() const { return folder; }
     void browse(const Path& path);

@@ -8,6 +8,11 @@ implemented 表示实现已入库，验收结果以对应提交的 Windows CI �
 
 ## Current Capabilities
 
+### 会话可靠性与快捷键 · implemented
+- src/workspace.cpp 校验后原子更新主文件和备份。读取主文件失败时尝试备份，注册表使用 Windows KTM 事务成组更新，重新注册可修复缺项。
+- src/main.cpp 保留离线目录，提供新标签重试，区分手动和自动保存。交互式 PowerShell 只重写已知选项，Ctrl+O 在远程和备用屏幕透传。
+- tests/core_tests.cpp、tests/gui_tests.cpp 和 tests/integration.ps1 检查写入失败、损坏恢复、离线重试和注册冲突。磁盘长期不可写时仍需用户处理。
+
 ### 文件浏览与只读预览 · implemented
 - src/browser.cpp 从活动目录、文件选择器、拖放或 --view 进入预览，支持切换目录、在此新建标签、复制和缩放。系统 WIC 解码图片，DirectWrite 按可见范围排版。
 - src/document.cpp 解析 UTF-8、UTF-16、GB18030 和文本源码。MD4C 以 GitHub 方言识别表格、任务、引用、代码和行内样式。Markdown 只加载文档目录内的本地相对插图。
@@ -54,6 +59,8 @@ implemented 表示实现已入库，验收结果以对应提交的 Windows CI �
 - 风险与后续：继续验证变更 DPI 时的编辑框及超长逻辑行。终端逻辑区和备用屏幕分离，重排不会改变全屏程序的字符网格规则。
 
 ## Planned Features
+- planned · v0.6.0 在 src/browser.cpp、src/document.cpp 实现异步预览、分页、代码高亮和有界图片缓存，验证快速切换时的结果一致性。
+- planned · 后续依次推进命名工作区、图形化设置与命令面板、渲染性能和长期稳定性测试。
 - deferred · 图片协议和复杂字形簇需要独立的布局与资源管理测试。
 
 ## Technical Principles
@@ -63,6 +70,8 @@ GUI、会话和终端核心均使用 C++20，系统 API 提供窗口、输入、
 Windows x64 构建及核心、GUI 集成测试在 GitHub Actions 执行。Windows 便携程序只需 my_cmd.exe，配置模板和许可证内嵌。发布时另附 Linux x64 musl 命令行客户端、两平台 UPX 版和 SHA-256 清单。
 
 ## Change Log
+- 2026-12-30 v0.5.1 增加会话备份、离线目录重试、事务式系统注册及 Markdown 位图复用。
+- 2026-12-30 启动会话可靠性修订并记录后续预览、工作区与性能计划。
 - 2026-12-30 初始实现，加入 Windows 构建与真实 shell 回归测试。
 - 2026-12-30 增加便携包中文双向传输与剪贴板验证，避免每帧重复调整 Direct2D 目标大小。
 - 2026-12-30 接入 PuTTY 工具和静态依赖检查，补充远程配置字段和选择即复制选项。

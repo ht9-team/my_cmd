@@ -12,7 +12,7 @@ struct Settings : Theme {
     std::vector<Remote> profiles;
     bool copyOnSelect=false;
     int size = 16, history = 5000;
-    bool ctrlVPaste=true,restoreSessions=true;
+    bool ctrlOPreview=true,ctrlVPaste=true,restoreSessions=true;
 };
 void saveTheme(const std::filesystem::path& path,const Theme& theme);
 Settings loadSettings(const std::filesystem::path& path);

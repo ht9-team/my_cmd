@@ -19,6 +19,7 @@ struct Selection {
 class Renderer {
     friend class Browser;
     template<class T> using Ptr = Microsoft::WRL::ComPtr<T>;
+    size_t generation=0;
     Ptr<ID2D1Factory> factory;
     Ptr<IDWriteFactory> fonts;
     Ptr<ID2D1HwndRenderTarget> windowTarget;

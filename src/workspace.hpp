@@ -13,16 +13,18 @@ struct SavedNode {
     ShellKind shell=ShellKind::cmd;
     std::filesystem::path directory;
 };
+inline constexpr size_t MaxTabs=128,MaxPanes=256,MaxPerTab=16;
 struct Snapshot {
     int current=0;
     RECT normal{};
-    bool maximized=false;
+    bool maximized=false,recovered=false;
     std::vector<std::vector<SavedNode>> tabs;
 };
 class Workspace {
     std::filesystem::path root,file;
     HANDLE lock=INVALID_HANDLE_VALUE;
     std::string previous;
+    bool repair=false;
     bool claim(const std::wstring& id);
     std::vector<std::wstring> inactive(bool onlyIfFirst) const;
 public:
@@ -30,10 +32,11 @@ public:
     Workspace(const Workspace&)=delete;
     ~Workspace();
     bool enabled() const { return lock!=INVALID_HANDLE_VALUE; }
-    bool begin(bool resume,const std::wstring& id,Snapshot& saved);
+    bool begin(bool resume,const std::wstring& id,Snapshot& saved,bool explicitRestore=false);
     int reopen() const;
     void save(const Snapshot& state);
     void discard();
 };
 void setIntegration(bool install);
-bool integrationInstalled();
+enum class Integration { absent, partial, installed };
+Integration integrationStatus();

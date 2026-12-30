@@ -27,6 +27,23 @@ jobs:
         run: cmake --install build --config Release --prefix portable
       - name: Inspect static linkage and bundled tool versions
         run: ./tests/check-package.ps1
+      - name: Exercise layout, window printing and fullscreen
+        run: |
+          .\build\Release\gui_tests.exe (Resolve-Path .\portable\my_cmd.exe).Path --preview
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Add-Type -AssemblyName System.Drawing
+          foreach ($name in 'terminal','search','compact') {
+            $bmp = [Drawing.Bitmap]::new((Resolve-Path "$name.bmp").Path)
+            $bmp.Save("$PWD\$name.png", [Drawing.Imaging.ImageFormat]::Png)
+            $bmp.Dispose()
+            if ((Get-Item "$name.png").Length -lt 3500) { throw "Empty preview: $name" }
+          }
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: win32-previews
+          path: '*.png'
+          if-no-files-found: warn
       - name: Verify Chinese input, output and clipboard in the portable app
         timeout-minutes: 2
         run: .\build\Release\gui_tests.exe (Resolve-Path .\portable\my_cmd.exe).Path --package

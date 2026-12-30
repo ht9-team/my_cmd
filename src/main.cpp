@@ -1,5 +1,8 @@
 #include "actions.hpp"
 #include "connect.hpp"
+#include "chrome.hpp"
+#include "dialogs.h"
+#include <shellapi.h>
 #include "keys.hpp"
 #include "renderer.hpp"
 #include "session.hpp"
@@ -30,6 +33,7 @@ struct Pane {
     Screen screen;
     std::unique_ptr<Session> session;
     std::optional<Selection> selection;
+    bool remote=false;
 
     Pane(HWND hwnd,UINT_PTR key,const std::wstring& command,int width,int height,int limit)
         : id(key), label(nameOf(command)), screen(width,height,limit),
@@ -46,6 +50,22 @@ struct Node {
     std::unique_ptr<Pane> pane;
     std::unique_ptr<Node> first, second;
     bool stacked = false;
+    float ratio=0.5f;
+    Rect bounds,divider;
+    Node* barAt(float x,float y) {
+        if (pane || !bounds.contains(x,y)) return nullptr;
+        if (divider.contains(x,y)) return this;
+        if (auto node=first->barAt(x,y)) return node;
+        return second->barAt(x,y);
+    }
+    Node* ancestor(Pane* child,bool vertical) {
+        if (pane) return nullptr;
+        std::vector<Pane*> list;
+        first->leaves(list);
+        auto& branch=std::find(list.begin(),list.end(),child)!=list.end()?first:second;
+        if (auto node=branch->ancestor(child,vertical)) return node;
+        return stacked==vertical?this:nullptr;
+    }
     explicit Node(std::unique_ptr<Pane> p) : pane(std::move(p)) {}
     Node(std::unique_ptr<Node> a,std::unique_ptr<Node> b,bool vertical)
         : first(std::move(a)),second(std::move(b)),stacked(vertical) {}
@@ -76,6 +96,7 @@ bool removeLeaf(Tree& root,Pane* pane) {
 struct Tab {
     Tree root;
     Pane* focus;
+    bool unread=false;
     std::vector<Pane*> panes() const {
         std::vector<Pane*> out;
         root->leaves(out);
@@ -93,8 +114,25 @@ class Window {
     size_t current=0;
     UINT_PTR counter=0;
     Rect client, content;
-    float tabWidth=0;
-    size_t firstVisible=0, visible=0;
+    Chrome chrome;
+    Node* dragging=nullptr;
+    std::optional<size_t> movingTab;
+    HWND searchEdit=nullptr;
+    HFONT editFont=nullptr;
+    HBRUSH editBrush=CreateSolidBrush(RGB(32,44,61));
+    bool finding=false,caseMatch=false,fullscreen=false;
+    WINDOWPLACEMENT placement{sizeof(placement)};
+    std::vector<Match> hits;
+    int hitIndex=-1;
+    std::wstring feedback;
+    unsigned clickCount=0;
+    DWORD lastClick=0;
+    Point lastPoint;
+    void notice(std::wstring text) {
+        feedback=std::move(text);
+        SetTimer(hwnd,1,1900,nullptr);
+        redraw();
+    }
     int initialSize;
     wchar_t high=0;
     bool selecting=false, mouseDown=false;
@@ -128,7 +166,101 @@ class Window {
         if (count>1) s+=L"  ("+std::to_wstring(count)+L")";
         SetWindowTextW(hwnd,s.c_str());
     }
+    void runSearch(int direction=0) {
+        if (!finding || tabs.empty()) return;
+        auto& p=active();
+        auto& screen=p.screen;
+        std::wstring query(GetWindowTextLengthW(searchEdit)+1,L'\0');
+        query.resize(GetWindowTextW(searchEdit,query.data(),int(query.size())));
+        bool fresh=hitIndex<0;
+        hits=screen.find(query,caseMatch);
+        int count=int(hits.size());
+        if (!count) { hitIndex=-1; p.selection.reset(); }
+        else {
+            hitIndex=(direction==0 || fresh)?count-1:(std::min(hitIndex,count-1)+count+direction)%count;
+            auto selected=screen.reveal(hits[hitIndex]);
+            p.selection=Selection{selected.start,selected.end};
+        }
+        redraw();
+    }
+    void showSearch(bool open) {
+        if (!searchEdit || tabs.empty()) return;
+        if (open && !finding) {
+            auto& pane=active();
+            if (pane.selection) {
+                auto selection=pane.screen.selection(pane.selection->start,pane.selection->end);
+                if (selection.size()<=256 && selection.find(L'\n')==selection.npos)
+                    SetWindowTextW(searchEdit,selection.c_str());
+            }
+        }
+        finding=open;
+        if (open) {
+            layout();
+            ShowWindow(searchEdit,SW_SHOW);
+            SetFocus(searchEdit);
+            SendMessageW(searchEdit,EM_SETSEL,0,-1);
+            runSearch();
+        } else {
+            KillTimer(hwnd,2);
+            ShowWindow(searchEdit,SW_HIDE);
+            SetFocus(hwnd);
+            hits.clear();
+            hitIndex=-1;
+            layout();
+        }
+    }
+    void configure() {
+        renderer.configure(settings,GetDpiForWindow(hwnd));
+        auto font=CreateFontW(-int(14*renderer.scale),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,
+                              OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");
+        if (font) {
+            SendMessageW(searchEdit,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
+            if (editFont) DeleteObject(editFont);
+            editFont=font;
+        }
+    }
+    void toggleFullscreen() {
+        if (!fullscreen) {
+            GetWindowPlacement(hwnd,&placement);
+            MONITORINFO info{sizeof(info)};
+            GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST),&info);
+            auto r=info.rcMonitor;
+            SetWindowLongPtrW(hwnd,GWL_STYLE,(GetWindowLongPtrW(hwnd,GWL_STYLE)&~WS_OVERLAPPEDWINDOW)|WS_POPUP);
+            SetWindowPos(hwnd,HWND_TOP,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_FRAMECHANGED);
+        } else {
+            SetWindowLongPtrW(hwnd,GWL_STYLE,(GetWindowLongPtrW(hwnd,GWL_STYLE)&~WS_POPUP)|WS_OVERLAPPEDWINDOW);
+            SetWindowPlacement(hwnd,&placement);
+            SetWindowPos(hwnd,nullptr,0,0,0,0,SWP_FRAMECHANGED|SWP_NOZORDER|SWP_NOMOVE|SWP_NOSIZE);
+        }
+        fullscreen=!fullscreen;
+    }
+    void arrow(unsigned vk,bool resize) {
+        bool vertical=vk==VK_UP || vk==VK_DOWN;
+        int sign=vk==VK_UP || vk==VK_LEFT ? -1 : 1;
+        if (resize) {
+            if (auto parent=tabs[current].root->ancestor(&active(),vertical)) {
+                parent->ratio=std::clamp(parent->ratio+sign*0.05f,0.1f,0.9f);
+                layout();
+            }
+            return;
+        }
+        auto center=[&](Pane& pane) {
+            auto a=pane.box;
+            return std::pair{a.x+a.w/2,a.y+a.h/2};
+        };
+        auto [x,y]=center(active());
+        Pane* best=nullptr;
+        float distance=1e9f;
+        for (auto p:tabs[current].panes()) {
+            auto [px,py]=center(*p);
+            float delta=(vertical?py-y:px-x)*sign;
+            float off=std::abs(vertical?px-x:py-y);
+            if (delta>0 && delta+off*2<distance) { distance=delta+off*2; best=p; }
+        }
+        if (best) focus(current,best);
+    }
     void place(Node& tree,Rect area) {
+        tree.bounds=area;
         if (tree.pane) {
             Pane& p=*tree.pane;
             p.box=area;
@@ -141,12 +273,16 @@ class Window {
             return;
         }
         Rect a=area,b=area;
+        float gap=std::ceil(5*renderer.scale);
+        float room=std::max(0.f,(tree.stacked?area.h:area.w)-gap);
+        float minSize=std::min(room/2,(tree.stacked?3*renderer.line:10*renderer.cell)+renderer.gutter*2);
+        float first=std::clamp(std::round(room*tree.ratio),minSize,room-minSize);
         if (tree.stacked) {
-            a.h=b.h=std::max(0.f,(area.h-2)/2);
-            b.y+=a.h+2;
+            a.h=first; b.h=room-first; b.y+=first+gap;
+            tree.divider={area.x,area.y+first,area.w,gap};
         } else {
-            a.w=b.w=std::max(0.f,(area.w-2)/2);
-            b.x+=a.w+2;
+            a.w=first; b.w=room-first; b.x+=first+gap;
+            tree.divider={area.x+first,area.y,gap,area.h};
         }
         place(*tree.first,a);
         place(*tree.second,b);
@@ -157,15 +293,15 @@ class Window {
         if (rc.right<=0 || rc.bottom<=0) return;
         const float bar=renderer.bar;
         client={0,0,float(rc.right),float(rc.bottom)};
-        content={0,bar,client.w,std::max(1.f,client.h-bar)};
+        content={0,bar,client.w,std::max(1.f,client.h-bar-renderer.status)};
         if (tabs.empty()) return;
-        float space=std::max(1.f,client.w-2*bar);
-        visible=std::min(tabs.size(),std::max<size_t>(1,size_t(space/(105*renderer.scale))));
-        firstVisible=std::min(firstVisible,tabs.size()-visible);
-        if (current<firstVisible) firstVisible=current;
-        if (current>=firstVisible+visible) firstVisible=current-visible+1;
-        tabWidth=std::min(212*renderer.scale,space/visible);
+        chrome.layout(renderer,client.w,current,tabs.size(),finding);
+        if (finding) {
+            auto e=chrome.editor;
+            MoveWindow(searchEdit,int(e.x),int(e.y+renderer.scale),int(e.w),int(e.h),TRUE);
+        }
         place(*tabs[current].root,content);
+        if (finding) runSearch();
         caption();
         positionIme();
         redraw();
@@ -175,6 +311,7 @@ class Window {
         selecting=mouseDown=false;
         high=0;
         current=index;
+        tabs[index].unread=false;
         if (p) tabs[index].focus=p;
         layout();
     }
@@ -196,6 +333,7 @@ class Window {
             throw std::runtime_error("缺少便携包中的 tools 目录，请解压完整压缩包。");
         newTab(remote.command(tools));
         active().label=remote.label();
+        active().remote=true;
         caption();
     }
     void split(bool stacked) {
@@ -213,6 +351,8 @@ class Window {
         focus(current,pane);
     }
     void closeTab(size_t index) {
+        dragging=nullptr;
+        movingTab.reset();
         tabs.erase(tabs.begin()+index);
         if (tabs.empty()) { DestroyWindow(hwnd); return; }
         if (index<current || current==tabs.size()) --current;
@@ -222,6 +362,7 @@ class Window {
         auto& tab=tabs[index];
         if (tab.root->pane) return closeTab(index);
         bool change=tab.focus==p;
+        dragging=nullptr;
         removeLeaf(tab.root,p);
         if (change) tab.focus=tab.panes().front();
         focus(current);
@@ -240,33 +381,33 @@ class Window {
                     screen.feed("\r\n\x1b[0m[Process exited: "+std::to_string(*data.exitCode)+
                                 ". Press Enter to close.]\r\n");
                 }
+                if (i!=current && !tabs[i].unread && !data.bytes.empty()) {
+                    tabs[i].unread=true;
+                    redraw();
+                }
+                if (finding && pane==&active()) SetTimer(hwnd,2,180,nullptr);
                 if (screen.title!=old) { caption(); redraw(); }
                 if (i==current) redraw();
                 return;
             }
         }
     }
-    void draw() {
+    void draw(HDC print=nullptr) {
         PAINTSTRUCT ps{};
-        BeginPaint(hwnd,&ps);
-        if (!tabs.empty() && !IsIconic(hwnd)) {
-            renderer.begin(hwnd,settings.background);
+        if (!print) BeginPaint(hwnd,&ps);
+        if (!tabs.empty() && (!IsIconic(hwnd) || print)) {
+            renderer.begin(hwnd,settings.background,print);
             float s=renderer.scale,bar=renderer.bar;
-            renderer.fill({0,0,client.w,bar},0x0B1019);
-            for (size_t t=0;t<visible;++t) {
-                size_t i=firstVisible+t;
-                float start=tabWidth*t;
-                uint32_t ink=i==current?0xEDF3FA:0x97A6BC;
-                if (i==current) {
-                    renderer.fill({start,0,tabWidth,bar},0x1D2939);
-                    renderer.fill({start,bar-2*s,tabWidth,2*s},settings.accent);
-                }
-                renderer.text(tabs[i].focus->title(),{start+14*s,0,tabWidth-48*s,bar},ink);
-                renderer.text(L"×",{start+tabWidth-22*s,0,20*s,bar},ink);
+            renderer.fill({0,0,client.w,bar},0x0C111B);
+            renderer.fill({0,bar-1,client.w,1},0x273344);
+            for (size_t slot=0;slot<chrome.count;++slot) {
+                size_t i=chrome.first+slot;
+                auto& tab=tabs[i];
+                chrome.tab(renderer,settings,slot,tab.focus->title(),i==current,tab.focus->remote,tab.unread);
             }
-            float x=visible*tabWidth;
-            renderer.text(L"＋",{x+12*s,0,22*s,bar},0xD7E0EE);
-            renderer.text(L"⌄",{x+bar+12*s,0,20*s,bar},0xD7E0EE);
+            std::wstring matchCount;
+            if (finding) matchCount=std::to_wstring(hitIndex+1)+L" / "+std::to_wstring(hits.size());
+            chrome.draw(renderer,settings,caseMatch,matchCount);
             auto panes=tabs[current].panes();
             if (panes.size()>1) renderer.fill(content,0x374356);
             for (auto* p:panes) {
@@ -276,43 +417,80 @@ class Window {
                     renderer.fill({p->box.x,p->box.y,p->box.w,2*s},settings.accent);
                 renderer.paint(p->screen,p->box,settings,p==&active() && GetFocus()==hwnd,p->selection);
             }
+            if (auto divider=dragging?dragging:tabs[current].root->barAt(chrome.pointerX,chrome.pointerY))
+                renderer.fill(divider->divider,settings.accent,0.72f);
+            auto& p=active();
+            float bottom=client.h-renderer.status;
+            renderer.fill({0,bottom,client.w,renderer.status},0x151D2B);
+            renderer.fill({0,bottom,client.w,1},0x263447);
+            renderer.dot(15*s,bottom+renderer.status/2,3.5f*s,p.session?settings.accent:0xFA9177);
+            std::wstring status=feedback;
+            if (status.empty()) {
+                if (auto b=chrome.hit(chrome.pointerX,chrome.pointerY)) status=b->hint;
+                else if (dragging) status=L"Resize pane";
+                else if (!p.session) status=L"Exited    Enter to close";
+                else if (p.screen.offset()) status=L"Scrollback    "+std::to_wstring(p.screen.offset())+L" / "+std::to_wstring(p.screen.historySize());
+                else if (p.selection) status=L"Selection    Ctrl+Shift+C";
+                else if (p.remote) status=p.label;
+                else status=L"Local    /    "+p.label;
+            }
+            bool roomy=client.w>=490*s;
+            float right=client.w-(roomy?218:105)*s;
+            renderer.text(status,{26*s,bottom,right-34*s,renderer.status},0xB8C7D9);
+            if (roomy) renderer.text(L"UTF-8",{right,bottom,58*s,renderer.status},0x9CAEC5);
+            auto grid=std::to_wstring(p.screen.columns())+L" × "+std::to_wstring(p.screen.lines());
+            renderer.text(grid,{client.w-(roomy?150:91)*s,bottom,86*s,renderer.status},0xB8C7D9);
+            if (roomy) renderer.text(std::to_wstring(MulDiv(settings.size,100,initialSize))+L"%",
+                                     {client.w-60*s,bottom,58*s,renderer.status},0xB8C7D9);
             renderer.end(hwnd);
         }
-        EndPaint(hwnd,&ps);
+        if (!print) EndPaint(hwnd,&ps);
     }
     void copy() {
         auto& p=active();
         if (!p.selection) return;
         auto text=p.screen.selection(p.selection->start,p.selection->end);
-        if (text.empty() || !OpenClipboard(hwnd)) return;
+        if (text.empty()) return;
+        if (!OpenClipboard(hwnd)) return notice(L"Clipboard busy");
         auto n=(text.size()+1)*sizeof(wchar_t);
         auto block=GlobalAlloc(GMEM_MOVEABLE,n);
-        if (auto dest=GlobalLock(block)) {
+        bool copied=false;
+        if (auto dest=block?GlobalLock(block):nullptr) {
             std::memcpy(dest,text.c_str(),n);
             GlobalUnlock(block);
             EmptyClipboard();
-            if (SetClipboardData(CF_UNICODETEXT,block)) block=nullptr;
+            if (SetClipboardData(CF_UNICODETEXT,block)) { block=nullptr; copied=true; }
         }
         if (block) GlobalFree(block);
         CloseClipboard();
+        if (!copied) return notice(L"Copy failed");
+        notice(L"Copied    "+std::to_wstring(text.size())+L" characters");
         p.selection.reset();
         redraw();
     }
     void paste() {
-        if (!OpenClipboard(hwnd)) return;
+        if (!OpenClipboard(hwnd)) return notice(L"Clipboard busy");
         auto block=GetClipboardData(CF_UNICODETEXT);
         std::wstring text;
-        if (auto ptr=static_cast<const wchar_t*>(GlobalLock(block))) {
+        if (auto ptr=block?static_cast<const wchar_t*>(GlobalLock(block)):nullptr) {
             auto count=GlobalSize(block)/sizeof(wchar_t);
             text.assign(ptr,std::find(ptr,ptr+count,L'\0'));
             GlobalUnlock(block);
         }
         CloseClipboard();
-        if (text.empty()) return;
-        if (text.find_first_of(L"\r\n")!=text.npos && MessageBoxW(hwnd,
-            L"粘贴内容包含换行，可能立即执行多条命令。继续粘贴？",L"My Cmd",
-            MB_ICONWARNING|MB_YESNO|MB_DEFBUTTON2)!=IDYES) return;
-        if (!tabs.empty()) active().send(pasteSequence(utf8(text),active().screen.bracketed));
+        if (text.empty()) return notice(L"No text in clipboard");
+        UINT_PTR destination=active().id;
+        if (text.size()>5120 || text.find_first_of(L"\r\n")!=text.npos) {
+            auto preview=text.substr(0,300);
+            if (text.size()>preview.size()) preview+=L"…";
+            auto prompt=L"将粘贴 "+std::to_wstring(text.size())+
+                L" 个字符。换行可能立即执行命令，请确认以下内容。\r\n\r\n"+preview;
+            if (MessageBoxW(hwnd,prompt.c_str(),L"My Cmd · 确认粘贴",
+                            MB_ICONWARNING|MB_YESNO|MB_DEFBUTTON2)!=IDYES) return;
+        }
+        if (tabs.empty() || active().id!=destination) return;
+        active().send(pasteSequence(utf8(text),active().screen.bracketed));
+        notice(L"Pasted    "+std::to_wstring(text.size())+L" characters");
         redraw();
     }
     void action(unsigned id) {
@@ -325,6 +503,34 @@ class Window {
                 if (auto remote=connectDialog(hwnd,settings.profiles,id==Sftp); remote && IsWindow(hwnd))
                     openRemote(*remote);
                 break;
+            case SearchBuffer: showSearch(true); break;
+            case DismissSearch: showSearch(false); break;
+            case FindPrevious: runSearch(-1); break;
+            case FindNext: runSearch(1); break;
+            case ToggleCase: caseMatch=!caseMatch; runSearch(); break;
+            case ToggleFullscreen: toggleFullscreen(); break;
+            case ClearHistory:
+                active().screen.clearHistory();
+                active().selection.reset();
+                if (finding) runSearch();
+                notice(L"Scrollback cleared");
+                break;
+            case OpenSettings: {
+                auto path=appDirectory()/L"settings.toml";
+                auto line=L"\""+path.wstring()+L"\"";
+                if (INT_PTR(ShellExecuteW(hwnd,L"open",L"notepad.exe",line.c_str(),nullptr,SW_SHOWNORMAL))<=32)
+                    throw std::runtime_error("无法打开设置文件。");
+                break;
+            }
+            case ReloadSettings: {
+                auto updated=loadSettings(appDirectory()/L"settings.toml");
+                settings=std::move(updated);
+                initialSize=settings.size;
+                configure();
+                layout();
+                notice(L"Settings reloaded");
+                break;
+            }
             case NewTab: newTab(); break;
             case Cmd: newTab(systemExe(L"cmd.exe")); break;
             case PowerShell: newTab(systemExe(L"WindowsPowerShell\\v1.0\\powershell.exe")+L" -NoLogo"); break;
@@ -350,7 +556,7 @@ class Window {
             case Paste: paste(); break;
             }
         } catch (const std::exception& ex) {
-            MessageBoxW(hwnd,wide(ex.what()).c_str(),L"My Cmd · 无法打开会话",MB_ICONERROR);
+            MessageBoxW(hwnd,wide(ex.what()).c_str(),L"My Cmd · 操作失败",MB_ICONERROR);
         }
     }
     void menu(int x,int y) {
@@ -372,9 +578,15 @@ class Window {
         add(NextPane,L"切换窗格\tCtrl+Shift+P");
         add(ClosePane,L"关闭窗格\tCtrl+Shift+W");
         AppendMenuW(popup,MF_SEPARATOR,0,nullptr);
+        add(SearchBuffer,L"搜索历史…\tCtrl+Shift+F");
+        add(ClearHistory,L"清除滚动历史");
         add(SelectScreen,L"选择当前屏幕\tCtrl+Shift+A");
         add(Copy,L"复制\tCtrl+Shift+C");
         add(Paste,L"粘贴\tCtrl+Shift+V");
+        AppendMenuW(popup,MF_SEPARATOR,0,nullptr);
+        add(ToggleFullscreen,fullscreen?L"退出全屏\tF11":L"全屏\tF11");
+        add(OpenSettings,L"编辑设置\tCtrl+,");
+        add(ReloadSettings,L"重新加载设置\tCtrl+Shift+R");
         POINT pt{x,y};
         ClientToScreen(hwnd,&pt);
         auto id=TrackPopupMenu(popup,TPM_RETURNCMD|TPM_RIGHTBUTTON,pt.x,pt.y,0,hwnd,nullptr);
@@ -383,13 +595,17 @@ class Window {
     }
     void zoom(int delta) {
         settings.size=delta ? std::clamp(settings.size+delta,10,40) : initialSize;
-        renderer.configure(settings,GetDpiForWindow(hwnd));
+        configure();
         layout();
     }
     bool key(unsigned vk) {
         if (tabs.empty() || vk==VK_PROCESSKEY || vk==VK_PACKET) return false;
         bool ctrl=pressed(VK_CONTROL), shift=pressed(VK_SHIFT), alt=pressed(VK_MENU);
+        if (vk==VK_F11 && !alt && !ctrl) { toggleFullscreen(); return true; }
+        if (alt && !ctrl && vk>=VK_LEFT && vk<=VK_DOWN) { arrow(vk,shift); return true; }
         if (ctrl && !alt) {
+            if (vk==VK_OEM_COMMA) { action(OpenSettings); return true; }
+            if (vk>='1' && vk<='9' && vk-'1'<tabs.size()) { focus(vk-'1'); return true; }
             if (vk==VK_TAB) {
                 focus((current+(shift?tabs.size()-1:1))%tabs.size());
                 return true;
@@ -399,6 +615,8 @@ class Window {
             if (vk=='0') { zoom(0); return true; }
             if (shift) {
                 switch (vk) {
+                case 'F': action(SearchBuffer); return true;
+                case 'R': action(ReloadSettings); return true;
                 case 'S': action(Ssh); return true;
                 case 'T': action(NewTab); return true;
                 case 'D': action(Right); return true;
@@ -422,6 +640,8 @@ class Window {
             return true;
         }
         if (alt && vk==VK_F4) return false;
+        if (p.selection && vk==VK_ESCAPE) { p.selection.reset(); redraw(); return true; }
+        if (p.selection && ctrl && !alt && vk=='C') { copy(); return true; }
         auto bytes=keySequence(vk,shift,ctrl,alt,p.screen.applicationKeys);
         if (bytes.empty()) return false;
         p.send(std::move(bytes));
@@ -442,17 +662,71 @@ class Window {
                 std::clamp(int((y-p.box.y-renderer.gutter)/renderer.line),0,p.screen.lines()-1)};
     }
     void mouse(UINT msg,int x,int y,WPARAM flags) {
-        bool left=msg==WM_LBUTTONDOWN, right=msg==WM_RBUTTONDOWN;
+        bool left=msg==WM_LBUTTONDOWN || msg==WM_LBUTTONDBLCLK, right=msg==WM_RBUTTONDOWN;
+        if (msg==WM_MOUSEMOVE) {
+            if (!chrome.tracking) {
+                TRACKMOUSEEVENT ev{sizeof(ev),TME_LEAVE,hwnd,0};
+                chrome.tracking=TrackMouseEvent(&ev)!=0;
+            }
+            auto& root=tabs[current].root;
+            if (chrome.pointerY<renderer.bar || y<renderer.bar || root->barAt(chrome.pointerX,chrome.pointerY)
+                || root->barAt(float(x),float(y))) redraw();
+            chrome.pointerX=float(x);
+            chrome.pointerY=float(y);
+        }
+        if (dragging) {
+            if (msg==WM_MOUSEMOVE) {
+                auto area=dragging->bounds;
+                float relative=dragging->stacked?(y-area.y)/std::max(1.f,area.h):(x-area.x)/std::max(1.f,area.w);
+                dragging->ratio=std::clamp(relative,0.1f,0.9f);
+                SetTimer(hwnd,3,25,nullptr);
+                redraw();
+            }
+            if (msg==WM_LBUTTONUP) { ReleaseCapture(); layout(); }
+            return;
+        }
+        if (movingTab) {
+            if (msg==WM_MOUSEMOVE && chrome.tabWidth>0 && y<renderer.bar) {
+                int slot=int((x-chrome.tabStart)/chrome.tabWidth);
+                if (slot>=0 && size_t(slot)<chrome.count) {
+                    size_t target=chrome.first+size_t(slot);
+                    if (target!=*movingTab && target<tabs.size()) {
+                        std::swap(tabs[target],tabs[*movingTab]);
+                        current=target;
+                        movingTab=target;
+                        layout();
+                    }
+                }
+            }
+            if (msg==WM_LBUTTONUP) ReleaseCapture();
+            return;
+        }
         if (left || right || msg==WM_MBUTTONDOWN) {
             if (y<renderer.bar) {
                 if (right) return menu(x,y);
-                if (x>=0 && x<visible*tabWidth) {
-                    size_t slot=size_t(x/tabWidth);
-                    if (msg==WM_MBUTTONDOWN || x>(slot+1)*tabWidth-30*renderer.scale)
-                        closeTab(firstVisible+slot);
-                    else focus(firstVisible+slot);
-                } else if (x<visible*tabWidth+renderer.bar) action(NewTab);
-                else menu(x,y);
+                if (auto button=chrome.hit(float(x),float(y))) {
+                    if (button->action==ShowMenu) return menu(x,int(renderer.bar));
+                    return action(button->action);
+                }
+                float tx=x-chrome.tabStart;
+                if (tx>=0 && tx<chrome.count*chrome.tabWidth) {
+                    size_t slot=size_t(tx/chrome.tabWidth);
+                    if (msg==WM_MBUTTONDOWN || tx>(slot+1)*chrome.tabWidth-32*renderer.scale)
+                        closeTab(chrome.first+slot);
+                    else {
+                        focus(chrome.first+slot);
+                        movingTab=current;
+                        SetCapture(hwnd);
+                    }
+                }
+                return;
+            }
+            if (y>=content.y+content.h) return;
+            if (finding) showSearch(false);
+            SetFocus(hwnd);
+            if (left) if (auto node=tabs[current].root->barAt(float(x),float(y))) {
+                if (msg==WM_LBUTTONDBLCLK) { node->ratio=0.5f; layout(); }
+                else { dragging=node; SetCapture(hwnd); }
                 return;
             }
             for (Pane* p:tabs[current].panes()) if (p->box.contains(float(x),float(y))) {
@@ -461,7 +735,8 @@ class Window {
             }
         }
         auto& p=active();
-        if (!selecting && !mouseDown && msg==WM_MOUSEMOVE && !p.box.contains(float(x),float(y))) return;
+        if (!selecting && !mouseDown && !p.box.contains(float(x),float(y))) return;
+        if (!mouseDown && !selecting && !left && !right && msg!=WM_MBUTTONDOWN && msg!=WM_MOUSEMOVE) return;
         Point pt=point(p,x,y);
         if (mouseDown || (p.screen.mouseMode && !(flags&MK_SHIFT) && !selecting && y>=renderer.bar)) {
             bool release=msg==WM_LBUTTONUP || msg==WM_RBUTTONUP || msg==WM_MBUTTONUP;
@@ -479,6 +754,17 @@ class Window {
         }
         if (right) { if (p.selection) copy(); else paste(); return; }
         if (left) {
+            DWORD now=GetTickCount();
+            clickCount=lastPoint==pt && now-lastClick<=GetDoubleClickTime() ? clickCount%3+1 : 1;
+            lastClick=now;
+            lastPoint=pt;
+            if (clickCount>1) {
+                auto word=p.screen.word(pt);
+                p.selection=clickCount==2?Selection{word.start,word.end}:Selection{{0,pt.y},{p.screen.columns()-1,pt.y}};
+                if (settings.copyOnSelect) copy();
+                redraw();
+                return;
+            }
             selecting=true;
             SetCapture(hwnd);
             p.selection=Selection{pt,pt};
@@ -500,6 +786,12 @@ class Window {
         wheel%=WHEEL_DELTA;
         if (!steps) return;
         if (wp&MK_CONTROL) return zoom(steps);
+        POINT where{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
+        ScreenToClient(hwnd,&where);
+        if (where.y<renderer.bar) {
+            focus((current+(steps>0?tabs.size()-1:1))%tabs.size());
+            return;
+        }
         auto& p=active();
         if (p.screen.mouseMode && !(wp&MK_SHIFT)) {
             POINT pos{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
@@ -516,11 +808,30 @@ class Window {
     LRESULT message(UINT msg,WPARAM wp,LPARAM lp) {
         switch (msg) {
         case WM_PAINT: draw(); return 0;
+        case WM_PRINTCLIENT: if (wp) draw(reinterpret_cast<HDC>(wp)); return 0;
+        case WM_CTLCOLOREDIT:
+            if (reinterpret_cast<HWND>(lp)==searchEdit) {
+                auto dc=reinterpret_cast<HDC>(wp);
+                SetBkColor(dc,RGB(32,44,61));
+                SetTextColor(dc,RGB(232,240,255));
+                return reinterpret_cast<LRESULT>(editBrush);
+            }
+            break;
+        case WM_TIMER:
+            KillTimer(hwnd,wp);
+            if (wp==1) { feedback.clear(); redraw(); }
+            if (wp==2) runSearch();
+            if (wp==3 && dragging) layout();
+            return 0;
+        case WM_MOUSELEAVE:
+            chrome.tracking=false;
+            chrome.pointerX=chrome.pointerY=-1;
+            redraw(); return 0;
         case WM_ERASEBKGND: return 1;
         case WM_SIZE: if (wp!=SIZE_MINIMIZED) layout(); return 0;
         case WM_DPICHANGED: {
             auto rc=*reinterpret_cast<RECT*>(lp);
-            renderer.configure(settings,HIWORD(wp));
+            configure();
             SetWindowPos(hwnd,nullptr,rc.left,rc.top,rc.right-rc.left,rc.bottom-rc.top,SWP_NOZORDER|SWP_NOACTIVATE);
             layout();
             return 0;
@@ -532,21 +843,29 @@ class Window {
                 POINT pos{};
                 GetCursorPos(&pos);
                 ScreenToClient(hwnd,&pos);
-                SetCursor(LoadCursorW(nullptr,pos.y<renderer.bar?IDC_ARROW:IDC_IBEAM));
+                auto cursor=pos.y<renderer.bar || pos.y>=content.y+content.h ? IDC_ARROW : IDC_IBEAM;
+                if (chrome.hit(float(pos.x),float(pos.y))) cursor=IDC_HAND;
+                if (!tabs.empty()) if (auto node=tabs[current].root->barAt(float(pos.x),float(pos.y)))
+                    cursor=node->stacked?IDC_SIZENS:IDC_SIZEWE;
+                SetCursor(LoadCursorW(nullptr,cursor));
                 return TRUE;
             }
             break;
         case WM_IME_STARTCOMPOSITION: positionIme(); break;
-        case WM_CAPTURECHANGED: selecting=mouseDown=false; return 0;
+        case WM_CAPTURECHANGED: selecting=mouseDown=false; movingTab.reset(); dragging=nullptr; return 0;
         case WM_DESTROY: tabs.clear(); PostQuitMessage(0); return 0;
         case OutputReady: output(wp); return 0;
         }
         if (!tabs.empty()) {
             switch (msg) {
-            case WM_COMMAND: action(LOWORD(wp)); return 0;
+            case WM_COMMAND:
+                if (lp && reinterpret_cast<HWND>(lp)==searchEdit) {
+                    if (HIWORD(wp)==EN_CHANGE && finding) SetTimer(hwnd,2,80,nullptr);
+                } else action(LOWORD(wp));
+                return 0;
             case WM_CHAR: case WM_SYSCHAR: character(wchar_t(wp),msg==WM_SYSCHAR); return 0;
             case WM_MOUSEWHEEL: scroll(wp,lp); return 0;
-            case WM_LBUTTONDOWN: case WM_LBUTTONUP: case WM_RBUTTONDOWN: case WM_RBUTTONUP:
+            case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: case WM_LBUTTONUP: case WM_RBUTTONDOWN: case WM_RBUTTONUP:
             case WM_MBUTTONDOWN: case WM_MBUTTONUP: case WM_MOUSEMOVE:
                 mouse(msg,GET_X_LPARAM(lp),GET_Y_LPARAM(lp),wp); return 0;
             }
@@ -571,22 +890,33 @@ class Window {
     }
 public:
     explicit Window(Settings config) : settings(std::move(config)),initialSize(settings.size) {}
+    ~Window() {
+        if (editFont) DeleteObject(editFont);
+        if (editBrush) DeleteObject(editBrush);
+    }
     int run(HINSTANCE instance,int show,std::wstring command) {
         WNDCLASSEXW wc{sizeof(wc)};
         wc.hInstance=instance;
+        wc.style=CS_DBLCLKS;
         wc.lpfnWndProc=procedure;
         wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
         wc.hIcon=LoadIconW(nullptr,IDI_APPLICATION);
         wc.lpszClassName=ClassName;
         if (!RegisterClassExW(&wc)) throw std::runtime_error("Could not register window");
         UINT dpi=GetDpiForSystem();
-        if (!CreateWindowExW(0,ClassName,L"My Cmd",WS_OVERLAPPEDWINDOW,
+        if (!CreateWindowExW(0,ClassName,L"My Cmd",WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,
             CW_USEDEFAULT,CW_USEDEFAULT,std::min(MulDiv(1050,dpi,96),GetSystemMetrics(SM_CXSCREEN)),
             std::min(MulDiv(690,dpi,96),GetSystemMetrics(SM_CYSCREEN)),nullptr,nullptr,instance,this))
             throw std::runtime_error("Could not create window");
         BOOL dark=TRUE;
         DwmSetWindowAttribute(hwnd,20,&dark,sizeof(dark));
-        renderer.configure(settings,GetDpiForWindow(hwnd));
+        COLORREF titleColor=RGB(12,17,27);
+        DwmSetWindowAttribute(hwnd,35,&titleColor,sizeof(titleColor));
+        searchEdit=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|ES_AUTOHSCROLL,0,0,0,0,hwnd,
+                             reinterpret_cast<HMENU>(IDC_SEARCH),instance,nullptr);
+        if (!searchEdit) throw std::runtime_error("Cannot create search field");
+        SendMessageW(searchEdit,EM_SETLIMITTEXT,512,0);
+        configure();
         layout();
         if (command.starts_with(L"--ssh ") || command.starts_with(L"--sftp ")) {
             bool sftp=command.starts_with(L"--sftp ");
@@ -594,14 +924,25 @@ public:
             if (target.size()>=2 && target.front()==L'"' && target.back()==L'"') target=target.substr(1,target.size()-2);
             openRemote(parseRemote(target,sftp,settings.profiles));
         } else {
+            bool prompt=command==L"--ssh" || command==L"--sftp";
             if (command.starts_with(L"-- ")) command.erase(0,3);
-            newTab(command==L"--ssh" || command==L"--sftp"?L"":command);
-            if (command==L"--ssh" || command==L"--sftp") PostMessageW(hwnd,WM_COMMAND,command==L"--ssh"?Ssh:Sftp,0);
+            newTab(prompt?L"":command);
+            if (prompt) PostMessageW(hwnd,WM_COMMAND,command==L"--ssh"?Ssh:Sftp,0);
         }
         ShowWindow(hwnd,show);
         UpdateWindow(hwnd);
         MSG msg{};
         while (GetMessageW(&msg,nullptr,0,0)>0) {
+            if (msg.hwnd==searchEdit && (msg.message==WM_KEYDOWN || msg.message==WM_SYSKEYDOWN)) {
+                if (msg.wParam==VK_ESCAPE) { showSearch(false); continue; }
+                if (msg.wParam==VK_RETURN || msg.wParam==VK_F3) {
+                    KillTimer(hwnd,2);
+                    runSearch(pressed(VK_SHIFT)?1:-1); continue;
+                }
+                if (msg.wParam=='C' && pressed(VK_MENU)) { action(ToggleCase); continue; }
+                if (msg.wParam=='C' && pressed(VK_CONTROL) && pressed(VK_SHIFT)) { copy(); continue; }
+                if (msg.wParam=='A' && pressed(VK_CONTROL)) { SendMessageW(searchEdit,EM_SETSEL,0,-1); continue; }
+            }
             if (msg.hwnd==hwnd && (msg.message==WM_KEYDOWN || msg.message==WM_SYSKEYDOWN) &&
                 key(unsigned(msg.wParam))) continue;
             TranslateMessage(&msg);

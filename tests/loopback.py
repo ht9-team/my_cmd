@@ -32,6 +32,7 @@ async def interactive(process):
             continue
         if not ch:
             break
+        print(f"Fixture input U+{ord(ch):04x}",flush=True)
         if ch not in "\r\n":
             line += ch
             continue

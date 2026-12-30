@@ -28,8 +28,9 @@ Renderer::Ptr<IDWriteTextFormat> Renderer::format(const wchar_t* name, float siz
 }
 void Renderer::configure(const Settings& settings, UINT dpi) {
     scale = dpi/96.f;
-    gutter = std::ceil(10*scale);
-    bar = std::ceil(40*scale);
+    gutter = std::ceil(13*scale);
+    bar = std::ceil(44*scale);
+    status = std::ceil(26*scale);
     float size = settings.size*scale;
     Ptr<IDWriteFontCollection> collection;
     check(fonts->GetSystemFontCollection(collection.GetAddressOf()));
@@ -47,20 +48,31 @@ void Renderer::configure(const Settings& settings, UINT dpi) {
     cell = std::max(1.f,metrics.widthIncludingTrailingWhitespace);
     line = std::ceil(std::max(metrics.height,size*1.32f));
 }
-void Renderer::begin(HWND window, uint32_t background) {
+void Renderer::begin(HWND window,uint32_t background,HDC print) {
     RECT rc{};
     GetClientRect(window,&rc);
-    auto size = D2D1::SizeU(std::max(1L,rc.right),std::max(1L,rc.bottom));
-    if (target) {
-        auto previous = target->GetPixelSize();
-        if ((previous.width!=size.width || previous.height!=size.height) && FAILED(target->Resize(size))) {
-            brush.Reset();
-            target.Reset();
+    auto size=D2D1::SizeU(std::max(1L,rc.right),std::max(1L,rc.bottom));
+    if (print) {
+        auto props=D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_DEFAULT,
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_IGNORE));
+        check(factory->CreateDCRenderTarget(&props,printTarget.ReleaseAndGetAddressOf()));
+        check(printTarget->BindDC(print,&rc));
+        target=printTarget.Get();
+        brush.Reset();
+    } else {
+        if (windowTarget) {
+            auto previous=windowTarget->GetPixelSize();
+            if ((previous.width!=size.width || previous.height!=size.height) && FAILED(windowTarget->Resize(size))) {
+                brush.Reset();
+                windowTarget.Reset();
+            }
         }
+        if (!windowTarget)
+            check(factory->CreateHwndRenderTarget(D2D1::RenderTargetProperties(),
+                D2D1::HwndRenderTargetProperties(window,size),windowTarget.GetAddressOf()));
+        target=windowTarget.Get();
     }
-    if (!target) {
-        check(factory->CreateHwndRenderTarget(D2D1::RenderTargetProperties(),
-            D2D1::HwndRenderTargetProperties(window,size),target.GetAddressOf()));
+    if (!brush) {
         target->SetDpi(96,96);
         target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
         check(target->CreateSolidColorBrush(D2D1::ColorF(0xFFFFFF),brush.GetAddressOf()));
@@ -69,10 +81,48 @@ void Renderer::begin(HWND window, uint32_t background) {
     target->Clear(D2D1::ColorF(background));
 }
 void Renderer::end(HWND window) {
-    if (target->EndDraw() == D2DERR_RECREATE_TARGET) {
+    auto result=target->EndDraw();
+    if (printTarget) {
         brush.Reset();
-        target.Reset();
+        printTarget.Reset();
+    } else if (result==D2DERR_RECREATE_TARGET) {
+        brush.Reset();
+        windowTarget.Reset();
         InvalidateRect(window,nullptr,FALSE);
+    }
+    target=nullptr;
+}
+void Renderer::rounded(Rect rect,float radius,uint32_t color,float alpha) {
+    brush->SetColor(D2D1::ColorF(color,alpha));
+    target->FillRoundedRectangle(D2D1::RoundedRect(rect.bounds(),radius,radius),brush.Get());
+}
+void Renderer::dot(float x,float y,float radius,uint32_t color) {
+    brush->SetColor(D2D1::ColorF(color));
+    target->FillEllipse(D2D1::Ellipse({x,y},radius,radius),brush.Get());
+}
+void Renderer::icon(Icon glyph,Rect rect,uint32_t color) {
+    float x=rect.x+rect.w/2,y=rect.y+rect.h/2,s=scale;
+    brush->SetColor(D2D1::ColorF(color));
+    auto stroke=[&](float a,float b,float c,float d) {
+        target->DrawLine({x+a*s,y+b*s},{x+c*s,y+d*s},brush.Get(),1.5f*s);
+    };
+    auto box=[&](float a,float b,float w,float h) {
+        target->DrawRoundedRectangle(D2D1::RoundedRect({x+a*s,y+b*s,x+(a+w)*s,y+(b+h)*s},1.7f*s,1.7f*s),
+                                     brush.Get(),1.45f*s);
+    };
+    switch (glyph) {
+    case Icon::Terminal: stroke(-6,-5,-1,0); stroke(-1,0,-6,5); stroke(0,5,7,5); break;
+    case Icon::Link: box(-7,-6,14,10); stroke(0,4,0,7); stroke(-4,7,4,7); break;
+    case Icon::Plus: stroke(0,-6,0,6); stroke(-6,0,6,0); break;
+    case Icon::Down: stroke(-4,-2,0,2); stroke(0,2,4,-2); break;
+    case Icon::Up: stroke(-4,2,0,-2); stroke(0,-2,4,2); break;
+    case Icon::Close: stroke(-4,-4,4,4); stroke(-4,4,4,-4); break;
+    case Icon::Split: box(-7,-6,14,12); stroke(0,-6,0,6); break;
+    case Icon::Search:
+        target->DrawEllipse(D2D1::Ellipse({x-1.5f*s,y-1.5f*s},5*s,5*s),brush.Get(),1.5f*s);
+        stroke(2,2,7,7); break;
+    case Icon::Folder: box(-7,-4,14,10); stroke(-6,-6,-1,-6); break;
+    case Icon::Dots: for (int i=-1;i<=1;++i) dot(x+5*i*s,y,1.3f*s,color); break;
     }
 }
 void Renderer::fill(Rect rect, uint32_t color, float alpha) {

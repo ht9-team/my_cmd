@@ -1,5 +1,7 @@
 #include <windows.h>
 #include "actions.hpp"
+#include "dialogs.h"
+#include <vector>
 #include <filesystem>
 #include <cwchar>
 #include <fstream>
@@ -75,6 +77,8 @@ static int probe(const wchar_t* eventName) {
     constexpr wchar_t response[]=L"\r\n回显成功 ABC-42\r\n";
     if (!WriteConsoleW(output,response,DWORD(std::size(response)-1),&n,nullptr)) return 13;
     if (!SetConsoleTitleW(L"中文回显成功")) return 14;
+    if (!ReadConsoleW(input,line,127,&n,nullptr) || !std::wstring(line,n).starts_with(L"ABC-42")) return 17;
+    SetConsoleTitleW(L"PASTE_OK");
     HANDLE gate=OpenEventW(SYNCHRONIZE,FALSE,eventName);
     if (!gate) return 15;
     auto status=WaitForSingleObject(gate,20000);
@@ -102,6 +106,38 @@ static bool checkClipboard(HWND expectedOwner,const wchar_t* expected=L"回显�
     CloseClipboard();
     return ok;
 }
+static void capture(HWND window,const char* name) {
+    RECT rc{};
+    GetClientRect(window,&rc);
+    HDC dc=CreateCompatibleDC(nullptr);
+    BITMAPINFO info{};
+    auto& h=info.bmiHeader;
+    h.biSize=sizeof(h);
+    h.biWidth=rc.right;
+    h.biHeight=-rc.bottom;
+    h.biPlanes=1;
+    h.biBitCount=32;
+    h.biCompression=BI_RGB;
+    void* pixels=nullptr;
+    auto bitmap=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&pixels,nullptr,0);
+    if (!bitmap || !pixels) throw std::runtime_error("Bitmap allocation failed");
+    auto old=SelectObject(dc,bitmap);
+    if (!PrintWindow(window,dc,PW_CLIENTONLY)) throw std::runtime_error("PrintWindow failed");
+    GdiFlush();
+    BITMAPFILEHEADER header{};
+    header.bfType=0x4d42;
+    header.bfOffBits=sizeof(header)+sizeof(h);
+    size_t size=size_t(rc.right)*rc.bottom*4;
+    header.bfSize=DWORD(header.bfOffBits+size);
+    std::ofstream out(name,std::ios::binary);
+    out.write(reinterpret_cast<const char*>(&header),sizeof(header));
+    out.write(reinterpret_cast<const char*>(&h),sizeof(h));
+    out.write(static_cast<const char*>(pixels),size);
+    SelectObject(dc,old);
+    DeleteObject(bitmap);
+    DeleteDC(dc);
+    if (!out) throw std::runtime_error("Cannot write window image");
+}
 static void checkPackage(App& app,const wchar_t* exe) {
     wchar_t testExe[MAX_PATH]{};
     GetModuleFileNameW(nullptr,testExe,MAX_PATH);
@@ -117,11 +153,64 @@ static void checkPackage(App& app,const wchar_t* exe) {
         app.send(WM_COMMAND,Copy);
         return checkClipboard(app.window);
     },"Chinese screen selection copied as Unicode");
+    app.send(WM_COMMAND,SearchBuffer);
+    auto edit=GetDlgItem(app.window,IDC_SEARCH);
+    if (!edit || !IsWindowVisible(edit)) throw std::runtime_error("Missing search field");
+    SendMessageW(edit,WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"abc-42"));
+    app.send(WM_COMMAND,FindPrevious);
+    app.send(WM_COMMAND,Copy);
+    if (!checkClipboard(app.window,L"ABC-42") || checkClipboard(app.window,L"回显成功"))
+        throw std::runtime_error("Search must select only the matching text");
+    app.send(WM_COMMAND,DismissSearch);
+    app.send(WM_COMMAND,Paste);
+    app.type(L"");
+    app.wait([&]{return app.caption().find(L"PASTE_OK")!=std::wstring::npos;},"Actual Unicode clipboard paste into ConPTY");
     SetEvent(gate);
     if (WaitForSingleObject(app.pi.hProcess,8000)!=WAIT_OBJECT_0) throw std::runtime_error("Probe shutdown");
     CloseHandle(gate);
     DWORD code=1;
     if (!GetExitCodeProcess(app.pi.hProcess,&code) || code!=0) throw std::runtime_error("Probe exit status");
+}
+static void preview(App& app,const wchar_t* exe) {
+    app.launch(exe);
+    MoveWindow(app.window,10,10,1020,620,TRUE);
+    auto title=[&](const std::wstring& name) {
+        app.type(L"title "+name);
+        app.wait([&]{return app.caption().find(name)!=std::wstring::npos;},"Preview console ready");
+    };
+    app.type(L"prompt $G$S");
+    app.type(L"cls");
+    app.type(L"ver");
+    app.type(L"dir /b portable");
+    title(L"Workspace");
+    app.send(WM_COMMAND,NewTab);
+    title(L"Local shell");
+    app.type(L"prompt $G$S");
+    app.type(L"cls");
+    app.type(L"cd portable");
+    app.type(L"dir /b");
+    title(L"Build output");
+    app.send(WM_COMMAND,Right);
+    app.type(L"prompt $G$S");
+    app.type(L"cls");
+    app.type(L"plink -V");
+    title(L"SSH tools");
+    Sleep(200);
+    capture(app.window,"terminal.bmp");
+    app.send(WM_COMMAND,SearchBuffer);
+    auto edit=GetDlgItem(app.window,IDC_SEARCH);
+    SendMessageW(edit,WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"Release"));
+    app.send(WM_COMMAND,FindPrevious);
+    Sleep(180);
+    capture(app.window,"search.bmp");
+    app.send(WM_COMMAND,DismissSearch);
+    MoveWindow(app.window,10,10,425,405,TRUE);
+    Sleep(200);
+    capture(app.window,"compact.bmp");
+    app.send(WM_COMMAND,ToggleFullscreen);
+    if (!(GetWindowLongPtrW(app.window,GWL_STYLE)&WS_POPUP)) throw std::runtime_error("Fullscreen entry");
+    app.send(WM_COMMAND,ToggleFullscreen);
+    if (GetWindowLongPtrW(app.window,GWL_STYLE)&WS_POPUP) throw std::runtime_error("Fullscreen exit");
 }
 static void checkRemote(App& app,const wchar_t* exe) {
     app.launch(exe,L"--ssh Loop");
@@ -150,6 +239,10 @@ int wmain(int argc,wchar_t** argv) {
     if (argc!=2 && argc!=3) return 2;
     App app;
     try {
+        if (argc==3 && std::wstring(argv[2])==L"--preview") {
+            preview(app,argv[1]);
+            return 0;
+        }
         if (argc==3 && std::wstring(argv[2])==L"--remote") {
             checkRemote(app,argv[1]);
             return 0;

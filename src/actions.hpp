@@ -4,5 +4,5 @@
 enum Action : unsigned {
     NewTab=1, Cmd, PowerShell, Pwsh, Wsl, Right, Below, NextPane, ClosePane, CloseTab, Copy, Paste,
     SelectScreen, Ssh, Sftp, SearchBuffer, FindPrevious, FindNext, ToggleCase, DismissSearch,
-    ClearHistory, OpenSettings, ReloadSettings, ToggleFullscreen, ProfileBase=2000
+    ClearHistory, OpenSettings, ReloadSettings, ToggleFullscreen, ShowMenu, ProfileBase=2000
 };

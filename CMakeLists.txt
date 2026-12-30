@@ -23,7 +23,7 @@ add_library(core STATIC src/screen.cpp src/buffer.cpp src/settings.cpp src/sessi
 target_include_directories(core PUBLIC src)
 target_compile_options(core PRIVATE /W4)
 target_link_libraries(core PRIVATE toml)
-add_executable(my_cmd WIN32 src/main.cpp src/renderer.cpp src/connect.cpp src/app.rc)
+add_executable(my_cmd WIN32 src/main.cpp src/renderer.cpp src/connect.cpp src/chrome.cpp src/app.rc)
 target_link_libraries(my_cmd PRIVATE core d2d1 dwrite dwmapi imm32 comdlg32)
 target_compile_options(my_cmd PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/W4>")
 include(cmake/Putty.cmake)

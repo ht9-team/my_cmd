@@ -69,3 +69,27 @@ insert_before("        error = backend_init(vt, plink_seat" [=[
         }
 ]=])
 file(WRITE "${file}" "${code}")
+
+# Windows ReadFile on console input can lose non-ASCII characters with CP_UTF8.
+# Only the interactive VT stdin handle needs UTF-16 reads. Files and pipes keep
+# the original upstream I/O path.
+set(file "${source}/windows/handle-io.c")
+file(READ "${file}" code)
+insert_before("        readret = ReadFile(ctx->h, ctx->buffer,readlen, &ctx->len, povl);" [=[
+        DWORD mycmd_mode;
+        if (!povl && readlen>=8 && ctx->h==GetStdHandle(STD_INPUT_HANDLE) &&
+            GetConsoleMode(ctx->h, &mycmd_mode) && (mycmd_mode & 0x0200) &&
+            GetConsoleCP()==CP_UTF8 && getenv("MY_CMD_SESSION")) {
+            WCHAR buf[1024];
+            DWORD count=0;
+            DWORD capacity=readlen/4 < 1023 ? readlen/4 : 1023;
+            readret=ReadConsoleW(ctx->h,buf,capacity,&count,NULL);
+            if (readret && count && buf[count-1]>=0xD800 && buf[count-1]<=0xDBFF) {
+                DWORD next=0;
+                if (ReadConsoleW(ctx->h,buf+count,1,&next,NULL)) count+=next;
+            }
+            ctx->len=readret && count ? WideCharToMultiByte(CP_UTF8,0,buf,count,
+                       (char *)ctx->buffer,readlen,NULL,NULL) : 0;
+        } else
+]=])
+file(WRITE "${file}" "${code}")

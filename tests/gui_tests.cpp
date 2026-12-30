@@ -483,11 +483,62 @@ static void checkWorkspace(const wchar_t* exe) {
     std::cout<<"Workspace restore, active split and closed-tab cleanup OK\n";
 }
 
+static void checkViewer(const wchar_t* exe) {
+    namespace fs=std::filesystem;
+    auto dir=fs::absolute(L"build/Workspace");
+    fs::create_directories(dir/L"docs");
+    fs::create_directories(dir/L"src");
+    fs::create_directories(dir/L"tests");
+    fs::copy_file("docs/themes.png",dir/L"themes.png",fs::copy_options::overwrite_existing);
+    fs::copy_file("settings.toml",dir/L"settings.toml",fs::copy_options::overwrite_existing);
+    fs::copy_file("tests/guide.md",dir/L"README.md",fs::copy_options::overwrite_existing);
+    std::ofstream(dir/L"Notes.txt",std::ios::binary)<<"My Cmd  /  常用操作\r\n\r\n"
+        "Ctrl + Shift + B    浏览当前工作目录\r\nCtrl + O            打开文件\r\n"
+        "Ctrl + Enter        在当前目录打开终端\r\n\r\n"
+        "查看 Markdown 时，按 F4 可在渲染结果和源文件之间切换。\r\n"
+        "图片预览支持滚轮缩放、按住鼠标左键拖动和双击复位。\r\n";
+    App app;
+    app.launch(exe,L"--view \""+(dir/L"README.md").wstring()+L"\"");
+    MoveWindow(app.window,5,5,1020,750,TRUE);
+    auto press=[&](int vk) {
+        PostMessageW(app.window,WM_KEYDOWN,vk,1);
+        PostMessageW(app.window,WM_KEYUP,vk,1);
+        Sleep(160);
+    };
+    capture(app.window,"markdown.bmp");
+    app.send(WM_COMMAND,Copy);
+    if (!checkClipboard(app.window,L"# My Cmd")) throw std::runtime_error("Markdown source clipboard");
+    press(VK_F4);
+    capture(app.window,"source.bmp");
+    press(VK_UP);
+    capture(app.window,"text.bmp");
+    app.send(WM_COMMAND,Copy);
+    if (!checkClipboard(app.window,L"常用操作")) throw std::runtime_error("UTF-8 TXT preview");
+    press(VK_DOWN);
+    press(VK_DOWN);
+    press(VK_DOWN);
+    capture(app.window,"image.bmp");
+    app.send(WM_COMMAND,Copy);
+    if (!copiedPicture(app.window,false)) throw std::runtime_error("Image file preview to clipboard");
+    press(VK_ADD);
+    press('0');
+    app.send(WM_COMMAND,BrowseHere);
+    app.wait([&]{return app.caption().find(L"[2/2]")!=std::wstring::npos;},"Folder to new tab");
+    app.type(L"echo here>browse-here.txt");
+    app.wait([&]{return fs::exists(dir/L"browse-here.txt");},"Preview folder became actual shell directory");
+    app.send(WM_COMMAND,CloseTab);
+    std::cout<<"Markdown, source view, TXT and WIC bitmap preview OK\n";
+}
+
 int wmain(int argc,wchar_t** argv) {
     if (argc==3 && std::wstring(argv[1])==L"--probe") return probe(argv[2]);
     if (argc!=2 && argc!=3) return 2;
     App app;
     try {
+        if (argc==3 && std::wstring(argv[2])==L"--viewer") {
+            checkViewer(argv[1]);
+            return 0;
+        }
         if (argc==3 && std::wstring(argv[2])==L"--workspace") {
             checkWorkspace(argv[1]);
             return 0;

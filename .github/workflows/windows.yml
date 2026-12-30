@@ -41,8 +41,10 @@ jobs:
           Set-Content build\preview\settings.toml 'copy_on_select = true' -Encoding ascii
           .\build\Release\gui_tests.exe (Resolve-Path .\build\preview\my_cmd.exe).Path --preview
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .\build\Release\gui_tests.exe (Resolve-Path .\portable\my_cmd.exe).Path --viewer
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Add-Type -AssemblyName System.Drawing
-          foreach ($name in 'terminal','search','compact','themes','light') {
+          foreach ($name in 'terminal','search','compact','themes','light','markdown','source','text','image') {
             $bmp = [Drawing.Bitmap]::new((Resolve-Path "$name.bmp").Path)
             $bmp.Save("$PWD\$name.png", [Drawing.Imaging.ImageFormat]::Png)
             $bmp.Dispose()

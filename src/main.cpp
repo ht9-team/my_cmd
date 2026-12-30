@@ -2,6 +2,7 @@
 #include "connect.hpp"
 #include "chrome.hpp"
 #include "gallery.hpp"
+#include "browser.hpp"
 #include "clipboard.hpp"
 #include "dialogs.h"
 #include <shellapi.h>
@@ -157,6 +158,7 @@ class Window {
     Rect client, content;
     Chrome chrome;
     Gallery gallery;
+    Browser browser;
     Workspace workspace;
     Node* dragging=nullptr;
     bool resizeWaiting=false;
@@ -271,6 +273,32 @@ class Window {
         static_cast<Theme&>(settings)=themes[gallery.index];
         gallery.layout(renderer,client);
         syncColors();
+    }
+    void files(const std::filesystem::path& path,bool prompt=false) {
+        if (finding) showSearch(false);
+        if (gallery.open) finishGallery(false);
+        if (GetCapture()==hwnd) ReleaseCapture();
+        SetFocus(hwnd);
+        if (prompt) browser.pick(hwnd,path);
+        else browser.browse(path);
+        redraw();
+    }
+    void browserAction(Browser::Result result) {
+        try {
+            if (result==Browser::Result::pick) browser.pick(hwnd,browser.directory());
+            if (result==Browser::Result::terminal) {
+                auto path=browser.directory();
+                newTab({},path);
+                browser.dismiss();
+            }
+            if (result==Browser::Result::exit) {
+                if (GetCapture()==hwnd) ReleaseCapture();
+                browser.dismiss();
+            }
+        } catch (const std::exception& e) {
+            MessageBoxW(hwnd,wide(e.what()).c_str(),L"My Cmd · 文件浏览",MB_ICONWARNING);
+        }
+        redraw();
     }
     void showGallery() {
         if (finding) showSearch(false);
@@ -592,6 +620,12 @@ class Window {
         if (!print) BeginPaint(hwnd,&ps);
         if (!tabs.empty() && (!IsIconic(hwnd) || print)) {
             renderer.begin(hwnd,settings.background,print);
+            if (browser.open) {
+                browser.draw(renderer,client,settings);
+                renderer.end(hwnd);
+                if (!print) EndPaint(hwnd,&ps);
+                return;
+            }
             float s=renderer.scale,bar=renderer.bar;
             renderer.fill({0,0,client.w,bar},settings.surface(4));
             renderer.fill({0,bar-1,client.w,1},settings.surface(15));
@@ -732,6 +766,9 @@ class Window {
                 notice(L"Settings reloaded");
                 break;
             }
+            case Browse: files(active().cwd()); break;
+            case PickPreview: files(active().cwd(),true); break;
+            case BrowseHere: browserAction(Browser::Result::terminal); break;
             case SaveAll: saveAll(); break;
             case RestoreAll: {
                 int count=workspace.reopen();
@@ -767,7 +804,10 @@ class Window {
             case PasteImage: paste(true); break;
             case CopyLine: copy(CopyMode::cursorLine); break;
             case PasteLine: paste(false,true); break;
-            case Copy: copy(); break;
+            case Copy:
+                if (browser.open) browserAction(browser.key(hwnd,'C',true,false));
+                else copy();
+                break;
             case Paste: paste(); break;
             }
         } catch (const std::exception& ex) {
@@ -793,6 +833,8 @@ class Window {
         add(NextPane,L"切换窗格\tCtrl+Shift+P");
         add(ClosePane,L"关闭窗格\tCtrl+Shift+W");
         AppendMenuW(popup,MF_SEPARATOR,0,nullptr);
+        add(Browse,L"浏览当前目录\tCtrl+Shift+B");
+        add(PickPreview,L"打开文件预览…\tCtrl+O");
         add(SearchBuffer,L"搜索历史…\tCtrl+Shift+F");
         add(ClearHistory,L"清除滚动历史");
         add(SelectScreen,L"选择当前屏幕\tCtrl+Shift+A");
@@ -828,6 +870,12 @@ class Window {
     bool key(unsigned vk) {
         if (tabs.empty() || vk==VK_PROCESSKEY || vk==VK_PACKET) return false;
         bool ctrl=pressed(VK_CONTROL), shift=pressed(VK_SHIFT), alt=pressed(VK_MENU);
+        if (browser.open) {
+            if (alt && vk==VK_F4) return false;
+            browserAction(browser.key(hwnd,vk,ctrl,shift));
+            return true;
+        }
+        if (ctrl && !alt && !shift && vk=='O') { action(PickPreview); return true; }
         if (gallery.open) {
             if (alt && vk==VK_F4) return false;
             if (ctrl && shift && vk=='K') finishGallery(false);
@@ -861,6 +909,7 @@ class Window {
             if (shift) {
                 switch (vk) {
                 case VK_SPACE: menu(12,int(renderer.bar)); return true;
+                case 'B': action(Browse); return true;
                 case 'K': action(ShowThemes); return true;
                 case 'F': action(SearchBuffer); return true;
                 case 'R': action(ReloadSettings); return true;
@@ -909,6 +958,10 @@ class Window {
                 std::clamp(int((y-p.box.y-renderer.gutter)/renderer.line),0,p.screen.lines()-1)};
     }
     void mouse(UINT msg,int x,int y,WPARAM flags) {
+        if (browser.open) {
+            browserAction(browser.mouse(hwnd,msg,float(x),float(y)));
+            return;
+        }
         bool left=msg==WM_LBUTTONDOWN || msg==WM_LBUTTONDBLCLK, right=msg==WM_RBUTTONDOWN;
         if (gallery.open) {
             int hit=gallery.hit(float(x),float(y));
@@ -1045,6 +1098,13 @@ class Window {
         int steps=wheel/WHEEL_DELTA;
         wheel%=WHEEL_DELTA;
         if (!steps) return;
+        if (browser.open) {
+            POINT pos{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
+            ScreenToClient(hwnd,&pos);
+            browser.wheel(float(pos.x),steps,(wp&MK_CONTROL)!=0);
+            redraw();
+            return;
+        }
         if (gallery.open) return previewTheme(gallery.index-steps*gallery.columns);
         if (wp&MK_CONTROL) return zoom(steps);
         POINT where{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
@@ -1112,6 +1172,7 @@ class Window {
                 POINT pos{};
                 GetCursorPos(&pos);
                 ScreenToClient(hwnd,&pos);
+                if (browser.open) { SetCursor(LoadCursorW(nullptr,IDC_ARROW)); return TRUE; }
                 if (gallery.open) {
                     int hit=gallery.hit(float(pos.x),float(pos.y));
                     SetCursor(LoadCursorW(nullptr,hit>=(gallery.preview?themeCount:0)?IDC_HAND:IDC_ARROW));
@@ -1126,7 +1187,16 @@ class Window {
             }
             break;
         case WM_IME_STARTCOMPOSITION: positionIme(); break;
-        case WM_CAPTURECHANGED: selecting=mouseDown=false; movingTab.reset(); dragging=nullptr; return 0;
+        case WM_DROPFILES: {
+            HDROP drop=reinterpret_cast<HDROP>(wp);
+            std::wstring path(DragQueryFileW(drop,0,nullptr,0)+1,0);
+            path.resize(DragQueryFileW(drop,0,path.data(),UINT(path.size())));
+            DragFinish(drop);
+            try { if (!path.empty()) files(path); }
+            catch (const std::exception& e) { notice(wide(e.what())); }
+            return 0;
+        }
+        case WM_CAPTURECHANGED: browser.release(); selecting=mouseDown=false; movingTab.reset(); dragging=nullptr; return 0;
         case WM_CLOSE:
             if ((tabs.size()>1 || (!tabs.empty() && !tabs.front().root->pane)) &&
                 MessageBoxW(hwnd,L"关闭窗口将结束所有标签页和窗格中的会话。继续？",L"My Cmd",
@@ -1143,7 +1213,7 @@ class Window {
                     if (HIWORD(wp)==EN_CHANGE && finding) SetTimer(hwnd,2,80,nullptr);
                 } else action(LOWORD(wp));
                 return 0;
-            case WM_CHAR: case WM_SYSCHAR: if (!gallery.open) character(wchar_t(wp),msg==WM_SYSCHAR); return 0;
+            case WM_CHAR: case WM_SYSCHAR: if (!gallery.open && !browser.open) character(wchar_t(wp),msg==WM_SYSCHAR); return 0;
             case WM_MOUSEWHEEL: scroll(wp,lp); return 0;
             case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: case WM_LBUTTONUP: case WM_RBUTTONDOWN: case WM_RBUTTONUP:
             case WM_MBUTTONDOWN: case WM_MBUTTONUP: case WM_MOUSEMOVE:
@@ -1203,6 +1273,8 @@ public:
         SendMessageW(searchEdit,EM_SETLIMITTEXT,512,0);
         configure();
         layout();
+        DragAcceptFiles(hwnd,TRUE);
+        bool viewer=command==L"--view" || command.starts_with(L"--view ");
         bool restoring=command==L"--restore";
         bool fresh=command==L"--new";
         auto id=command.starts_with(L"--resume ")?command.substr(9):L"";
@@ -1215,7 +1287,7 @@ public:
         }
         Snapshot saved;
         bool normal=command.empty();
-        if (settings.restoreSessions || restoring || !id.empty()) {
+        if (!viewer && (settings.restoreSessions || restoring || !id.empty())) {
             try {
                 if (!workspace.begin(normal || restoring,id,saved)) return 0;
             } catch (const std::exception&) {
@@ -1223,7 +1295,12 @@ public:
                 notice(L"本次无法自动保存会话");
             }
         }
-        if (!saved.tabs.empty()) {
+        if (viewer) {
+            auto path=command.size()>7?command.substr(7):L".";
+            if (path.size()>=2 && path.front()==L'"' && path.back()==L'"') path=path.substr(1,path.size()-2);
+            newTab(defaultCmd());
+            files(path);
+        } else if (!saved.tabs.empty()) {
             restoreWindow(saved,show);
         } else if (fresh || restoring || !here.empty()) {
             newTab({},here);

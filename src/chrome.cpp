@@ -26,6 +26,7 @@ void Chrome::layout(const Renderer& r,float width,size_t current,size_t total,bo
         right=left-4*s;
     } else {
         button(right-=unit,ShowMenu,Icon::Dots,L"更多操作");
+        if (width>=690*s) button(right-=unit,Browse,Icon::Folder,L"浏览当前目录    Ctrl+Shift+B");
         if (width>=650*s) button(right-=unit,ShowThemes,Icon::Palette,L"配色方案    Ctrl+Shift+K");
         if (width>=440*s) button(right-=unit,SearchBuffer,Icon::Search,L"搜索此窗格    Ctrl+Shift+F");
         if (width>=500*s) button(right-=unit,Right,Icon::Split,L"向右分屏    Ctrl+Shift+D");

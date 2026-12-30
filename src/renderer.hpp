@@ -17,6 +17,7 @@ struct Selection {
     bool contains(int x,int y) const;
 };
 class Renderer {
+    friend class Browser;
     template<class T> using Ptr = Microsoft::WRL::ComPtr<T>;
     Ptr<ID2D1Factory> factory;
     Ptr<IDWriteFactory> fonts;

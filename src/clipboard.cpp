@@ -197,6 +197,30 @@ bool hasImage() {
     return IsClipboardFormatAvailable(pngFormat()) || IsClipboardFormatAvailable(CF_BITMAP)
         || IsClipboardFormatAvailable(CF_DIB) || IsClipboardFormatAvailable(CF_DIBV5);
 }
+static void publish(HWND owner,Pixels& pixels) {
+    auto png=encode(pixels);
+    auto header=pixels.info().bmiHeader;
+    Bytes dib(sizeof(header)+pixels.data.size());
+    std::memcpy(dib.data(),&header,sizeof(header));
+    std::memcpy(dib.data()+sizeof(header),pixels.data.data(),pixels.data.size());
+    Block bitmap(dib.data(),dib.size()),compressed(png.data(),png.size());
+    Access access(owner);
+    if (!EmptyClipboard() || !bitmap.put(CF_DIB) || !compressed.put(pngFormat()))
+        throw std::runtime_error("未能复制图片");
+}
+
+void copyBitmap(HWND owner,IWICBitmapSource* bitmap) {
+    UINT w=0,h=0;
+    check(bitmap->GetSize(&w,&h));
+    Pixels pixels;
+    pixels.reset(w,h);
+    ComPtr<IWICFormatConverter> converter;
+    check(imaging()->CreateFormatConverter(&converter));
+    check(converter->Initialize(bitmap,GUID_WICPixelFormat32bppBGRA,WICBitmapDitherTypeNone,
+                                nullptr,0,WICBitmapPaletteTypeCustom));
+    check(converter->CopyPixels(nullptr,w*4,UINT(pixels.data.size()),pixels.data.data()));
+    publish(owner,pixels);
+}
 SIZE copyImage(HWND owner,Renderer& renderer,const Screen& screen,const Settings& settings,
                const std::optional<Selection>& selection) {
     int left=0,right=screen.columns(),top=0,bottom=screen.lines();
@@ -227,15 +251,7 @@ SIZE copyImage(HWND owner,Renderer& renderer,const Screen& screen,const Settings
     GdiFlush();
     std::memcpy(pixels.data.data(),surface.bits,pixels.data.size());
     pixels.opaque();
-    auto png=encode(pixels);
-    auto header=pixels.info().bmiHeader;
-    Bytes dib(sizeof(header)+pixels.data.size());
-    std::memcpy(dib.data(),&header,sizeof(header));
-    std::memcpy(dib.data()+sizeof(header),pixels.data.data(),pixels.data.size());
-    Block bitmap(dib.data(),dib.size()),compressed(png.data(),png.size());
-    Access access(owner);
-    if (!EmptyClipboard() || !bitmap.put(CF_DIB) || !compressed.put(pngFormat()))
-        throw std::runtime_error("未能复制图片");
+    publish(owner,pixels);
     return size;
 }
 

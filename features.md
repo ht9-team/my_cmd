@@ -8,6 +8,11 @@ implemented 表示实现已入库，验收结果以对应提交的 Windows CI �
 
 ## Current Capabilities
 
+### 跨版本验证与资源回收 · implemented
+- .github/workflows/windows.yml 在 Windows Server 2022 编译，在 Windows Server 2025 复用同一份便携程序及测试驱动。发布需两个版本均通过。手动运行可指定 1 至 120 分钟。
+- tests/gui_tests.cpp 在两个独立窗口交替分屏、输出、关闭窗格和标签，验证末行和原 shell 的状态。预热后允许每进程最多增加 6 个线程、24 个句柄和 8 个 GDI 对象，以容纳延迟初始化的系统缓存。结果只覆盖本次运行时段。
+- 修正 MD4C 在 UTF-16 模式下扫描强调文本内网址时的字符类型。缩略图按像素对齐色块边缘，imgcat 结束后恢复控制台输出模式。图片剪贴板省去一份临时 DIB，预览中的复制路径与关闭快捷键跟随用户配置。
+
 ### 真彩色缩略图和多窗格性能 · implemented
 - src/thumbnail.cpp 通过 WIC 缩放图像，src/tools.cpp 为默认 CMD 安装 imgcat，src/screen.cpp 解析单段 OSC 1337 inline 图片。src/renderer.cpp 用实色色块绘制上下半格，缩略图随历史滚动。ConPTY 可能过滤 OSC，因此本地命令使用 ANSI 输出。
 - src/session.cpp 把每个会话的进程等待交给 Windows 线程池。src/main.cpp 按窗格编号定位输出，命中未过期时复用搜索结果，并在持续输出时定时刷新。
@@ -80,7 +85,7 @@ implemented 表示实现已入库，验收结果以对应提交的 Windows CI �
 - 风险与后续：继续验证变更 DPI 时的编辑框及超长逻辑行。终端逻辑区和备用屏幕分离，重排不会改变全屏程序的字符网格规则。
 
 ## Planned Features
-- planned · 后续开展多版本 Windows、高 DPI 和长时间运行稳定性测试。
+- planned · 补充桌面 Windows 10/11 的中文输入法、混合 DPI、多显示器和长时间运行验证。
 - deferred · 更多图片协议、完整像素级嵌入和复杂字形簇需要独立的布局与资源管理测试。
 
 ## Technical Principles
@@ -90,6 +95,7 @@ GUI、会话和终端核心均使用 C++20，系统 API 提供窗口、输入、
 Windows x64 构建及核心、GUI 集成测试在 GitHub Actions 执行。Windows 便携程序只需 my_cmd.exe，配置模板和许可证内嵌。发布时另附 Linux x64 musl 命令行客户端、两平台 UPX 版和 SHA-256 清单。
 
 ## Change Log
+- 2026-12-30 v0.9.1 修复 UTF-16 Markdown 链接、图片渲染和预览快捷键，增加双窗口资源回收与跨系统验证。
 - 2026-12-30 v0.9.0 添加终端字符缩略图、线程池等待、搜索缓存与 CI 性能记录。
 - 2026-12-30 v0.8.0 加入图形设置、命令面板、快捷键冲突处理和按字段写回。
 - 2026-12-30 v0.7.0 增加命名工作区、默认启动项、跨窗口导出和撤销关闭标签。

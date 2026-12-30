@@ -1065,6 +1065,12 @@ class Window {
         bool ctrl=pressed(VK_CONTROL), shift=pressed(VK_SHIFT), alt=pressed(VK_MENU);
         if (browser.open) {
             if (alt && vk==VK_F4) return false;
+            if (ctrl && shift && vk>='A' && vk<='Z') {
+                auto id=settings.keys.action(vk);
+                if (id==Browse) browserAction(Browser::Result::exit);
+                else if (id==Copy) browserAction(browser.key(hwnd,'C',true,true));
+                return true;
+            }
             browserAction(browser.key(hwnd,vk,ctrl,shift));
             return true;
         }

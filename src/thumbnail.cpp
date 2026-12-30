@@ -105,6 +105,11 @@ int printThumbnail(const std::filesystem::path& file) try {
     CONSOLE_SCREEN_BUFFER_INFO info{};
     if (!GetConsoleMode(out,&mode) || !GetConsoleScreenBufferInfo(out,&info) ||
         !SetConsoleMode(out,mode|ENABLE_PROCESSED_OUTPUT|ENABLE_VIRTUAL_TERMINAL_PROCESSING)) return 1;
+    struct RestoreMode {
+        HANDLE output;
+        DWORD original;
+        ~RestoreMode() { SetConsoleMode(output,original); }
+    } restore{out,mode};
     auto size=std::filesystem::file_size(file);
     if (!size || size>32*1024*1024) return 1;
     std::vector<BYTE> data(size_t(size),0);

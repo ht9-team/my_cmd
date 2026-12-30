@@ -11,6 +11,7 @@
 #include <iostream>
 #include <fstream>
 #include <stdexcept>
+#include <utility>
 #define CHECK(expr) do { if (!(expr)) throw std::runtime_error("line " + std::to_string(__LINE__) + ": " #expr); } while (false)
 
 static void parser() {
@@ -183,6 +184,19 @@ static void documents(const std::filesystem::path& path) {
     CHECK(d.blocks[5].cells[0].spans.at(0).style==Span::keyword);
     d.format(false);
     CHECK(d.blocks[0].cells[0].text==L"# 中文标题");
+    // GitHub-style bare URLs are resolved after emphasis. All three marks
+    // must remain traversable in the UTF-16 build.
+    for (auto [mark,style]:{std::pair{L"**",Span::bold},std::pair{L"_",Span::italic},
+                            std::pair{L"~~",Span::strike}}) {
+        Document nested;
+        nested.source=std::wstring(mark)+L"链接 https://example.org/page 结束"+mark;
+        nested.format(true);
+        const auto& cell=nested.blocks.at(0).cells.at(0);
+        CHECK(cell.text==L"链接 https://example.org/page 结束");
+        CHECK(cell.spans.size()==2 && cell.spans[0].style==Span::link && cell.spans[1].style==style);
+        CHECK(cell.text.substr(cell.spans[0].start,cell.spans[0].length)==L"https://example.org/page");
+        CHECK(cell.spans[1].start==0 && cell.spans[1].length==cell.text.size());
+    }
     std::ofstream(path,std::ios::binary).write("\xff\xfe\x41\x00\x2d\x4e",6);
     auto plain=Document::read(path,false);
     CHECK(plain.source==L"A中");

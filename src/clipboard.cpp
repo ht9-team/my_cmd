@@ -3,6 +3,7 @@
 #include <wincodec.h>
 #include <cmath>
 #include <cstring>
+#include <span>
 #include <stdexcept>
 
 namespace clipboard {
@@ -34,13 +35,15 @@ struct Locked {
 };
 struct Block {
     HGLOBAL data;
-    Block(const void* bytes,size_t size) : data(GlobalAlloc(GMEM_MOVEABLE,size)) {
+    Block(const void* bytes,size_t size,std::span<const BYTE> tail={})
+        : data(GlobalAlloc(GMEM_MOVEABLE,size+tail.size())) {
         auto p=data?GlobalLock(data):nullptr;
         if (!p) {
             if (data) GlobalFree(data);
             throw std::bad_alloc();
         }
         std::memcpy(p,bytes,size);
+        if (!tail.empty()) std::memcpy(static_cast<BYTE*>(p)+size,tail.data(),tail.size());
         GlobalUnlock(data);
     }
     Block(const Block&)=delete;
@@ -200,10 +203,8 @@ bool hasImage() {
 static void publish(HWND owner,Pixels& pixels) {
     auto png=encode(pixels);
     auto header=pixels.info().bmiHeader;
-    Bytes dib(sizeof(header)+pixels.data.size());
-    std::memcpy(dib.data(),&header,sizeof(header));
-    std::memcpy(dib.data()+sizeof(header),pixels.data.data(),pixels.data.size());
-    Block bitmap(dib.data(),dib.size()),compressed(png.data(),png.size());
+    Block bitmap(&header,sizeof(header),pixels.data);
+    Block compressed(png.data(),png.size());
     Access access(owner);
     if (!EmptyClipboard() || !bitmap.put(CF_DIB) || !compressed.put(pngFormat()))
         throw std::runtime_error("未能复制图片");

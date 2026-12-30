@@ -22,4 +22,6 @@ Linux 命令行附件从同一份 PuTTY 0.85 归档补入 unix、charset 及配�
 
 ## Markdown 解析
 
-从官方 MD4C 归档原样提取 md4c.c、md4c.h 和 LICENSE.md。使用 UTF-16 模式编译为静态库，按 GitHub 方言解析事件。排版和绘制由 C++ 与 DirectWrite 完成。未嵌入网页、脚本引擎或 HTML 渲染器。
+从官方 MD4C 0.5.2 归档提取 md4c.c、md4c.h 和 LICENSE.md。唯一的本地补丁在 `md_analyze_marks`，用上游已有的 `_T("*_~")` 宏为自动链接扫描提供与 UTF-16 匹配的字符类型。MSVC 将此处原先的 C4133 指针类型警告视为编译错误。
+
+使用 UTF-16 模式编译为静态库，按 GitHub 方言解析事件。排版和绘制由 C++ 与 DirectWrite 完成。未嵌入网页、脚本引擎或 HTML 渲染器。

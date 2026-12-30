@@ -187,6 +187,10 @@ void Renderer::paint(const Screen& screen, Rect area, const Settings& settings,
             // A half-block is two solid pixels. Avoid font fallback and seams
             // when rendering ANSI thumbnails at fractional DPI settings.
             if (run==L"▀" && !highlight && !st.strike && !st.underline && !st.faint) {
+                // Round shared edges from absolute column positions, not widths.
+                span.x=std::round(span.x);
+                span.w=std::round(area.x+gutter+cell*x)-span.x;
+                span.y=std::round(span.y);
                 fill(span,bg);
                 fill({span.x,span.y,span.w,std::ceil(span.h/2)},fg);
                 continue;

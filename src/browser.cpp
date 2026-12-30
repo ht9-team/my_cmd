@@ -154,7 +154,7 @@ void Browser::copy(HWND window,bool path) try {
     }
 } catch (const std::exception& e) { hint=wide(e.what()); }
 Browser::Result Browser::key(HWND window,unsigned vk,bool ctrl,bool shift) {
-    if (vk==VK_ESCAPE || (ctrl && shift && vk=='B')) return Result::exit;
+    if (vk==VK_ESCAPE) return Result::exit;
     if (ctrl && vk=='O') return Result::pick;
     if (listing) return Result::unchanged;
     if (pageCount>1 && (vk==VK_F7 || vk==VK_F8)) {

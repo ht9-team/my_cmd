@@ -22,9 +22,12 @@ struct App {
         CloseHandle(pi.hProcess);
         CloseHandle(pi.hThread);
     }
-    template<class Condition> void wait(Condition ready,const char* description) {
+    template<class Condition> void wait(Condition ready,const char* description,bool quiet=false) {
         for (int i=0;i<160;++i) {
-            if (ready()) { std::cout<<description<<" OK"<<std::endl; return; }
+            if (ready()) {
+                if (!quiet) std::cout<<description<<" OK"<<std::endl;
+                return;
+            }
             if (!pi.hProcess) { Sleep(50); continue; }
             if (WaitForSingleObject(pi.hProcess,50)==WAIT_OBJECT_0) {
                 DWORD status=0;
@@ -770,7 +773,81 @@ static unsigned threadsOf(DWORD pid) {
         if (entry.th32OwnerProcessID==pid) ++count;
     } while (Thread32Next(snapshot,&entry));
     CloseHandle(snapshot);
+    if (!count) throw std::runtime_error("Process thread count unavailable");
     return count;
+}
+struct Usage {
+    DWORD threads,handles,gdi;
+    explicit Usage(const App& app):threads(threadsOf(app.pi.dwProcessId)) {
+        gdi=GetGuiResources(app.pi.hProcess,GR_GDIOBJECTS);
+        if (!gdi || !GetProcessHandleCount(app.pi.hProcess,&handles))
+            throw std::runtime_error("GUI process resources unavailable");
+    }
+    bool settled(const Usage& base) const {
+        // Allow lazy system caches and Windows thread-pool workers to remain.
+        return threads<=base.threads+6 && handles<=base.handles+24 && gdi<=base.gdi+8;
+    }
+};
+static void soak(const wchar_t* exe,unsigned seconds) {
+    std::array<App,2> windows;
+    for (auto& app:windows) {
+        app.launch(exe,L"--new");
+        app.type(L"set MYCMD_SURVIVOR=ALIVE");
+        app.type(L"title BASE_READY");
+        app.wait([&]{return app.caption().starts_with(L"BASE_READY");},"Persistent shell ready");
+    }
+    auto cycle=[&](unsigned n) {
+        auto id=std::to_wstring(n);
+        for (auto& app:windows) {
+            app.send(WM_COMMAND,NewTab);
+            app.send(WM_COMMAND,n%2?Right:Below);
+            if (!app.caption().ends_with(L"[2/2]  (2)")) throw std::runtime_error("Missing tab or split");
+            app.type(L"for /L %i in (1,1,250) do @echo row-"+id+L"-%i");
+            app.type(L"title LOADED_"+id);
+        }
+        for (auto& app:windows) {
+            app.wait([&]{
+                if (!app.caption().starts_with(L"LOADED_"+id+L" ")) return false;
+                app.send(WM_COMMAND,SelectScreen);
+                app.send(WM_COMMAND,Copy);
+                return checkClipboard(app.window,(L"row-"+id+L"-250").c_str());
+            },"Split output did not reach the terminal",true);
+            if (n%2) {
+                app.type(L"exit 0");
+                app.wait([&]{return app.caption().ends_with(L"[2/2]");},"Pane process failed to exit",true);
+            } else app.send(WM_COMMAND,ClosePane);
+            app.send(WM_COMMAND,CloseTab);
+            app.type(L"title %MYCMD_SURVIVOR%_"+id);
+            app.wait([&]{return app.caption().starts_with(L"ALIVE_"+id+L" ");},"Original shell state lost",true);
+        }
+    };
+    cycle(0);
+    Sleep(500);
+    const std::array<Usage,2> base={Usage(windows[0]),Usage(windows[1])};
+    auto start=GetTickCount64();
+    unsigned n=0;
+    do {
+        cycle(++n);
+        if (n%20==0) std::cout<<"Soak progress: cycles="<<n<<std::endl;
+    } while (GetTickCount64()-start<seconds*1000ULL);
+    for (size_t i=0;i<windows.size();++i) {
+        auto& app=windows[i];
+        Usage now(app);
+        for (int j=0;j<80 && !now.settled(base[i]);++j) {
+            Sleep(100);
+            now=Usage(app);
+        }
+        std::cout<<"Soak window "<<i+1<<": cycles="<<n<<" elapsed_ms="<<GetTickCount64()-start
+                 <<" threads="<<base[i].threads<<"->"<<now.threads
+                 <<" handles="<<base[i].handles<<"->"<<now.handles
+                 <<" gdi="<<base[i].gdi<<"->"<<now.gdi<<std::endl;
+        if (!now.settled(base[i])) throw std::runtime_error("GUI process resources did not settle");
+        app.type(L"exit 0");
+        DWORD code=1;
+        if (WaitForSingleObject(app.pi.hProcess,8000)!=WAIT_OBJECT_0 ||
+            !GetExitCodeProcess(app.pi.hProcess,&code) || code) throw std::runtime_error("Soak shutdown");
+        app.window=nullptr;
+    }
 }
 static void stress(const wchar_t* exe) {
     App app;
@@ -794,9 +871,16 @@ static void stress(const wchar_t* exe) {
 }
 int wmain(int argc,wchar_t** argv) {
     if (argc==3 && std::wstring(argv[1])==L"--probe") return probe(argv[2]);
-    if (argc!=2 && argc!=3) return 2;
     App app;
     try {
+        if (argc==4 && std::wstring_view(argv[2])==L"--soak") {
+            wchar_t* end=nullptr;
+            auto seconds=std::wcstoul(argv[3],&end,10);
+            if (*end || !seconds || seconds>7200) return 2;
+            soak(argv[1],seconds);
+            return 0;
+        }
+        if (argc!=2 && argc!=3) return 2;
         if (argc==3 && std::wstring(argv[2])==L"--stress") {
             stress(argv[1]);
             return 0;

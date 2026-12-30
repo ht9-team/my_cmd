@@ -5,10 +5,16 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      soak_minutes:
+        description: 'Windows Server 2025 two-window exercise in minutes (1 to 120)'
+        type: number
+        required: true
+        default: 10
 permissions:
   contents: read
 concurrency:
-  group: windows-${{ github.ref }}
+  group: windows-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 jobs:
   windows:
@@ -29,6 +35,8 @@ jobs:
           .\build\Release\core_tests.exe --benchmark
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           .\build\Release\gui_tests.exe (Resolve-Path .\build\Release\my_cmd.exe).Path --stress
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .\build\Release\gui_tests.exe (Resolve-Path .\build\Release\my_cmd.exe).Path --soak 15
       - name: Stage portable app
         id: stage
         run: cmake --install build --config Release --prefix portable
@@ -81,6 +89,14 @@ jobs:
           name: my_cmd-windows-x64
           path: portable/my_cmd.exe
           if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        with:
+          name: windows-test-drivers
+          path: |
+            build/Release/core_tests.exe
+            build/Release/gui_tests.exe
+          if-no-files-found: error
+          retention-days: 3
       - name: Pack Windows x64 and test the compressed image
         env:
           GH_TOKEN: ${{ github.token }}
@@ -95,6 +111,42 @@ jobs:
           name: release-windows
           path: dist/
           if-no-files-found: error
+  compatibility:
+    needs: windows
+    runs-on: windows-2025
+    timeout-minutes: 135
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: my_cmd-windows-x64
+          path: portable
+      - uses: actions/download-artifact@v7
+        with:
+          name: windows-test-drivers
+          path: drivers
+      - name: Run the Windows Server 2022 package on Windows Server 2025
+        run: |
+          $exe = (Resolve-Path portable/my_cmd.exe).Path
+          Get-FileHash -Algorithm SHA256 $exe | Format-List
+          .\drivers\core_tests.exe (Resolve-Path settings.toml).Path
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .\drivers\gui_tests.exe $exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($mode in '--package','--viewer','--workspace','--stress') {
+            .\drivers\gui_tests.exe $exe $mode
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - name: Exercise two windows and check resource cleanup
+        env:
+          SOAK_MINUTES: ${{ github.event.inputs.soak_minutes || '1' }}
+        run: |
+          if ($env:SOAK_MINUTES -notmatch '^([1-9]|[1-9][0-9]|1[01][0-9]|120)$') {
+            throw 'Expected 1 to 120 whole minutes'
+          }
+          .\drivers\gui_tests.exe (Resolve-Path portable/my_cmd.exe).Path --soak ([int]$env:SOAK_MINUTES * 60)
   linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
@@ -134,7 +186,7 @@ jobs:
           if-no-files-found: error
   release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [windows, linux]
+    needs: [windows, compatibility, linux]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

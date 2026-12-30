@@ -1,3 +1,4 @@
+#include "actions.hpp"
 #include "keys.hpp"
 #include "renderer.hpp"
 #include "session.hpp"
@@ -79,9 +80,6 @@ struct Tab {
         root->leaves(out);
         return out;
     }
-};
-enum Action : unsigned {
-    NewTab=1, Cmd, PowerShell, Pwsh, Wsl, Right, Below, NextPane, ClosePane, CloseTab, Copy, Paste
 };
 constexpr wchar_t ClassName[] = L"MyCmdWindow";
 bool pressed(int key) { return (GetKeyState(key)&0x8000)!=0; }
@@ -172,7 +170,7 @@ class Window {
         redraw();
     }
     void focus(size_t index,Pane* p=nullptr) {
-        if (selecting || mouseDown) ReleaseCapture();
+        if (GetCapture()==hwnd) ReleaseCapture();
         selecting=mouseDown=false;
         high=0;
         current=index;
@@ -327,6 +325,12 @@ class Window {
             }
             case ClosePane: closePane(current,&active()); break;
             case CloseTab: closeTab(current); break;
+            case SelectScreen: {
+                const auto& screen=active().screen;
+                active().selection=Selection{{0,0},{screen.columns()-1,screen.lines()-1}};
+                redraw();
+                break;
+            }
             case Copy: copy(); break;
             case Paste: paste(); break;
             }
@@ -348,6 +352,7 @@ class Window {
         add(NextPane,L"切换窗格\tCtrl+Shift+P");
         add(ClosePane,L"关闭窗格\tCtrl+Shift+W");
         AppendMenuW(popup,MF_SEPARATOR,0,nullptr);
+        add(SelectScreen,L"选择当前屏幕\tCtrl+Shift+A");
         add(Copy,L"复制\tCtrl+Shift+C");
         add(Paste,L"粘贴\tCtrl+Shift+V");
         POINT pt{x,y};
@@ -379,6 +384,7 @@ class Window {
                 case 'E': action(Below); return true;
                 case 'P': action(NextPane); return true;
                 case 'W': action(ClosePane); return true;
+                case 'A': action(SelectScreen); return true;
                 case 'C': action(Copy); return true;
                 case 'V': action(Paste); return true;
                 }
@@ -434,6 +440,7 @@ class Window {
             }
         }
         auto& p=active();
+        if (!selecting && !mouseDown && msg==WM_MOUSEMOVE && !p.box.contains(float(x),float(y))) return;
         Point pt=point(p,x,y);
         if (mouseDown || (p.screen.mouseMode && !(flags&MK_SHIFT) && !selecting && y>=renderer.bar)) {
             bool release=msg==WM_LBUTTONUP || msg==WM_RBUTTONUP || msg==WM_MBUTTONUP;
@@ -498,6 +505,15 @@ class Window {
         }
         case WM_GETMINMAXINFO: reinterpret_cast<MINMAXINFO*>(lp)->ptMinTrackSize={350,220}; return 0;
         case WM_SETFOCUS: case WM_KILLFOCUS: redraw(); return 0;
+        case WM_SETCURSOR:
+            if (LOWORD(lp)==HTCLIENT) {
+                POINT pos{};
+                GetCursorPos(&pos);
+                ScreenToClient(hwnd,&pos);
+                SetCursor(LoadCursorW(nullptr,pos.y<renderer.bar?IDC_ARROW:IDC_IBEAM));
+                return TRUE;
+            }
+            break;
         case WM_IME_STARTCOMPOSITION: positionIme(); break;
         case WM_CAPTURECHANGED: selecting=mouseDown=false; return 0;
         case WM_DESTROY: tabs.clear(); PostQuitMessage(0); return 0;
@@ -537,7 +553,7 @@ public:
         WNDCLASSEXW wc{sizeof(wc)};
         wc.hInstance=instance;
         wc.lpfnWndProc=procedure;
-        wc.hCursor=LoadCursorW(nullptr,IDC_IBEAM);
+        wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
         wc.hIcon=LoadIconW(nullptr,IDI_APPLICATION);
         wc.lpszClassName=ClassName;
         if (!RegisterClassExW(&wc)) throw std::runtime_error("Could not register window");

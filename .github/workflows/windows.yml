@@ -25,6 +25,9 @@ jobs:
         run: ctest --test-dir build -C Release --output-on-failure --no-tests=error
       - name: Stage portable app
         run: cmake --install build --config Release --prefix portable
+      - name: Verify Chinese input, output and clipboard in the portable app
+        timeout-minutes: 2
+        run: .\build\Release\gui_tests.exe (Resolve-Path .\portable\my_cmd.exe).Path --package
       - uses: actions/upload-artifact@v4
         with:
           name: my_cmd-windows-x64

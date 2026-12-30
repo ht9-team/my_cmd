@@ -9,7 +9,7 @@ implemented 表示实现已入库，验收结果以对应提交的 Windows CI �
 ## Current Capabilities
 
 ### 会话与输入 · implemented
-- 目标与结果：支持本地 shell、独立标签和可嵌套的水平或垂直分屏，中文输入、选择复制、粘贴确认。
+- 目标与结果：支持本地 shell、独立标签和可嵌套的水平或垂直分屏，中文输入、拖选及可见屏幕复制、粘贴确认。
 - 实现：src/main.cpp、src/session.cpp、src/keys.cpp。每个窗格独立使用 ConPTY，读写和关闭操作在后台执行。
 - 风险与后续：在多种输入法及长时间输出场景下继续验证，检查子进程退出行为。
 
@@ -34,3 +34,4 @@ Windows x64 构建及核心、GUI 集成测试在 GitHub Actions 执行。通过
 
 ## Change Log
 - 2026-12-30 初始实现，加入 Windows 构建与真实 shell 回归测试。
+- 2026-12-30 增加便携包中文双向传输与剪贴板验证，避免每帧重复调整 Direct2D 目标大小。

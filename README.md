@@ -27,6 +27,7 @@
 | Ctrl+Tab / Ctrl+Shift+Tab | 后一个 / 前一个标签 |
 | Ctrl+Shift+D / Ctrl+Shift+E | 向右 / 向下分屏 |
 | Ctrl+Shift+P | 循环切换窗格，也可直接点击 |
+| Ctrl+Shift+A | 选择当前窗格的可见屏幕 |
 | 鼠标左键拖选，Ctrl+Shift+C | 选择并复制，Ctrl+C 留给前台程序 |
 | Ctrl+Shift+V / Shift+Insert | 粘贴，包含换行时先确认 |
 | 右击终端 | 有选区时复制，其他情况粘贴 |
@@ -42,7 +43,7 @@
 
 构建入口为 [GitHub Actions 工作流](.github/workflows/windows.yml)。推送 main、提交 PR 或手动触发 Windows 工作流即可。Windows Server 2022 runner 使用 MSVC 和 CMake，从源码构建并静态链接 [toml++ 3.4.0](https://github.com/marzer/tomlplusplus/tree/v3.4.0)，源码归档的 SHA-256 固定在 CMakeLists.txt。终端核心由项目自行实现。运行依赖 Windows 系统组件，便携包附带 toml++ 许可证。
 
-CTest 包含终端状态、UTF-8 分块、键盘编码及配置解析测试，并启动真实 Win32 窗口，通过 ConPTY 和 cmd.exe 验证交互、输出、标签、分屏及退出。全部通过后上传便携包。
+CTest 包含终端状态、UTF-8 分块、键盘编码及配置解析测试，并启动真实 Win32 窗口，通过 ConPTY 和 cmd.exe 验证交互、输出、标签、分屏及退出。打包后再次运行便携版 EXE，验证中文字符输入、回显、窗口标题与 Unicode 剪贴板。全部通过后上传便携包。
 
 ## 兼容范围
 

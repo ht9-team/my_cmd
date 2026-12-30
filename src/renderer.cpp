@@ -51,7 +51,13 @@ void Renderer::begin(HWND window, uint32_t background) {
     RECT rc{};
     GetClientRect(window,&rc);
     auto size = D2D1::SizeU(std::max(1L,rc.right),std::max(1L,rc.bottom));
-    if (target && FAILED(target->Resize(size))) { brush.Reset(); target.Reset(); }
+    if (target) {
+        auto previous = target->GetPixelSize();
+        if ((previous.width!=size.width || previous.height!=size.height) && FAILED(target->Resize(size))) {
+            brush.Reset();
+            target.Reset();
+        }
+    }
     if (!target) {
         check(factory->CreateHwndRenderTarget(D2D1::RenderTargetProperties(),
             D2D1::HwndRenderTargetProperties(window,size),target.GetAddressOf()));

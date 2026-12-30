@@ -1,0 +1,7 @@
+#pragma once
+
+// Native menu command identifiers shared by the window and desktop tests.
+enum Action : unsigned {
+    NewTab=1, Cmd, PowerShell, Pwsh, Wsl, Right, Below, NextPane, ClosePane, CloseTab, Copy, Paste,
+    SelectScreen
+};

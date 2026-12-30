@@ -8,10 +8,15 @@ implemented 表示实现已入库，验收结果以对应提交的 Windows CI �
 
 ## Current Capabilities
 
-### 主题图库和图片剪贴板 · in progress
-- 目标：25 套可预览配色，保留 ANSI 索引，支持当前窗格或选区复制为图片、剪贴板图片粘贴路径和 Unicode 文本。
-- 实现：src/themes.cpp、src/clipboard.cpp、src/main.cpp、tests/gui_tests.cpp。
-- 风险：深浅主题对比度、透明图片、远程会话与本地路径的区别。
+### 主题图库 · implemented
+- 在 25 套预设之间切换，色卡显示示例命令与 ANSI 色块。可在实际终端内容上预览，应用后保留配置文件的注释、字体与连接定义，取消则还原原有颜色。
+- src/themes.cpp 和 src/gallery.cpp 提供色表与布局，src/renderer.cpp 在绘制时解析 ANSI 索引，src/settings.cpp 原子写入主题名。tests/core_tests.cpp 逐套验证配色和配置读写。
+- Windows 实际截图见 [图库](docs/themes.png) 和 [浅色预览](docs/light.png)。在只读目录中使用时，主题选择仅在本次运行中生效。
+
+### 图片和文字剪贴板 · implemented
+- 可复制当前窗格或选区的渲染图片，支持 PNG 和 Windows 位图。粘贴图片时将 PNG 写入本机临时目录并插入带引号的路径。支持 Unicode 选区、光标行复制和多行合并粘贴。
+- src/clipboard.cpp 通过 WIC 转换图片，src/main.cpp 处理快捷键与远程会话限制，src/keys.cpp 处理换行和控制字符。tests/gui_tests.cpp 在真实 ConPTY 会话中检查粘贴的数据、文件签名和图像尺寸。
+- 内置远程窗格拒绝本机图片路径。从本地 shell 手动启动的远程客户端无法自动识别。临时 PNG 由使用者按需清理。
 
 ### 会话与输入 · implemented
 - 目标与结果：支持本地 shell、独立标签和可嵌套的水平或垂直分屏，中文输入、拖选及可见屏幕复制、粘贴确认。
@@ -45,7 +50,7 @@ implemented 表示实现已入库，验收结果以对应提交的 Windows CI �
 GUI、会话和终端核心均使用 C++20，系统 API 提供窗口、输入、绘制和伪控制台。第三方组件从固定版本源码构建并静态链接。
 
 ## Delivery Plan
-Windows x64 构建及核心、GUI 集成测试在 GitHub Actions 执行。通过后只打包 my_cmd.exe，配置模板和许可证内嵌。
+Windows x64 构建及核心、GUI 集成测试在 GitHub Actions 执行。Windows 便携程序只需 my_cmd.exe，配置模板和许可证内嵌。发布时另附 Linux x64 musl 命令行客户端、两平台 UPX 版和 SHA-256 清单。
 
 ## Change Log
 - 2026-12-30 初始实现，加入 Windows 构建与真实 shell 回归测试。
@@ -60,3 +65,4 @@ Windows x64 构建及核心、GUI 集成测试在 GitHub Actions 执行。通过
 - 2026-12-30 将 PSCP 和 PSFTP 的私有应答处理限定在各自源文件，扩展目录列表与强制 SCP 协议的二进制往返检查。
 - 2026-12-30 为文件传输恢复上游独立的 SSH 协议列表与默认端口。内置命令退出时还原控制台输入模式和代码页，增加配置模板创建与保留已有配置的测试。
 - 2026-12-30 为 Windows 单文件终端及 Linux musl 远程命令行附件加入原版、UPX 版、哈希校验和带标签的发布流程。
+- 2026-12-30 增加 25 套主题、色卡与实时预览，支持选区或窗格复制为图片、本地粘贴 PNG 路径、复制光标行和合并多行粘贴。保留自动复制后的选区，防止接着复制图片时截取整个窗格。

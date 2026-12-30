@@ -1,6 +1,6 @@
 # 源码来源
 
-仅收录构建 Windows 客户端使用的源码、头文件、构建脚本与许可证。检出仓库后，CMake 从本目录编译依赖。无需子模块、预编译库或网络下载。
+本目录收录 Windows 终端和 Linux 命令行附件使用的源码、头文件、构建脚本与许可证。检出仓库后，CMake 从本目录编译依赖。无需子模块、预编译库或网络下载。
 
 | 组件 | 上游源码包与版本 | 归档 SHA-256 | 许可 |
 | --- | --- | --- | --- |
@@ -11,7 +11,7 @@
 
 ## PuTTY 集成
 
-上游文件的导入基线为 [f990919](https://github.com/ht9-team/my_cmd/commit/f990919)。本项目只构建 Windows 客户端，保留上游 CMake 对编译器和平台的检测及 Release 断言。顶层、windows 和 ssh 下的 CMakeLists.txt 选取客户端源文件，cmake/setup.cmake 在子项目目录定位文件。
+Windows 源码的导入基线为 [f990919](https://github.com/ht9-team/my_cmd/commit/f990919)，Linux 附件在 [7bf65cd](https://github.com/ht9-team/my_cmd/commit/7bf65cd) 补齐 Unix 源码。保留上游 CMake 对编译器和平台的检测及 Release 断言。顶层、windows、unix 和 ssh 下的 CMakeLists.txt 选取客户端源文件，cmake/setup.cmake 在子项目目录定位文件。
 
 - mycmd.c 和 mycmd.h 提供单次调用入口，分派 Plink、PSCP、PSFTP 的参数类型和文件传输回调。三个前端共用一个 SSH 引擎。每个会话启动同一 EXE 的新进程，以隔离上游全局状态和 exit 调用。
 - windows/utils/cmdline_arg.c 从工具选项开始解析宽字符参数。windows/plink.c 和 windows/handle-io.c 在终端内适配 UTF-8、VT 输入与 PTY 尺寸更新。

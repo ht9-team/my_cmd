@@ -55,6 +55,7 @@ public:
     std::vector<Match> find(std::wstring_view query,bool caseSensitive) const;
     Match reveal(Match match);
     Match word(Point pos) const;
+    std::wstring cursorLine() const;
     std::wstring selection(Point start, Point end) const;
     bool alternate() const { return alt; }
     bool cursorVisible = true, applicationKeys = false, bracketed = false;

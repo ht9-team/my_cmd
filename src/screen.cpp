@@ -68,24 +68,30 @@ void Screen::resize(int columns, int lines) {
 const Row& Screen::row(int y) const {
     return y < view ? history[history.size()-view+y] : active().rows[y-view];
 }
+static std::wstring rowText(const Row& line,int left,int right) {
+    right=std::min(right,int(line.size())-1);
+    if (left>0 && left<=right && line[left].width==0) --left;
+    std::wstring part;
+    for (int x=left;x<=right;++x)
+        if (line[x].width) part+=line[x].text.empty()?L" ":line[x].text;
+    while (!line.wrapped && !part.empty() && part.back()==L' ') part.pop_back();
+    if (line.wrapped && right==int(line.size())-1) {
+        int padding=std::max(0,int(line.size())-std::max(left,line.used()));
+        if (padding<=int(part.size())) part.resize(part.size()-padding);
+    }
+    return part;
+}
+std::wstring Screen::cursorLine() const {
+    return rowText(active().rows[cursor().y],0,cols-1);
+}
 std::wstring Screen::selection(Point a, Point b) const {
     if (a.y > b.y || (a.y == b.y && a.x > b.x)) std::swap(a,b);
     std::wstring text;
     for (int y = std::max(0,a.y); y <= std::min(height-1,b.y); ++y) {
-        auto& line = row(y);
         int left = y == a.y ? std::max(0,a.x) : 0;
-        int right = std::min({cols-1, int(line.size())-1, y == b.y ? b.x : cols-1});
-        if (left > 0 && left <= right && line[left].width == 0) --left;
-        std::wstring part;
-        for (int x = left; x <= right; ++x)
-            if (line[x].width) part += line[x].text.empty() ? L" " : line[x].text;
-        while (!line.wrapped && !part.empty() && part.back() == L' ') part.pop_back();
-        if (line.wrapped && right==int(line.size())-1) {
-            int padding=std::max(0,int(line.size())-std::max(left,line.used()));
-            if (padding<=int(part.size())) part.resize(part.size()-padding);
-        }
+        int right = y == b.y ? std::min(cols-1,b.x) : cols-1;
         if (y > std::max(0,a.y) && !row(y-1).wrapped) text += L"\r\n";
-        text += part;
+        text += rowText(row(y),left,right);
     }
     return text;
 }

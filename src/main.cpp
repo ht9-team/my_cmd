@@ -531,15 +531,16 @@ class Window {
         }
         if (!print) EndPaint(hwnd,&ps);
     }
-    void copy(bool line=false) try {
+    enum class CopyMode { normal, cursorLine, automatic };
+    void copy(CopyMode mode=CopyMode::normal) try {
         auto& p=active();
-        int y=std::min(p.screen.lines()-1,p.screen.cursor().y+p.screen.offset());
-        auto selection=!line && p.selection ? *p.selection : Selection{{0,y},{p.screen.columns()-1,y}};
-        auto text=p.screen.selection(selection.start,selection.end);
+        auto text=mode!=CopyMode::cursorLine && p.selection
+            ? p.screen.selection(p.selection->start,p.selection->end) : p.screen.cursorLine();
         if (text.empty()) return notice(L"没有可复制的文字");
         if (!clipboard::writeText(hwnd,text)) return notice(L"未能复制文字");
         notice(L"Copied    "+std::to_wstring(text.size())+L" characters");
-        p.selection.reset();
+        // Retain automatic selections for a subsequent "copy as picture".
+        if (mode!=CopyMode::automatic) p.selection.reset();
         redraw();
     } catch (const std::exception& ex) { notice(wide(ex.what())); }
     void copyImage() try {
@@ -551,7 +552,7 @@ class Window {
         if (!active().session) return notice(L"当前会话已结束");
         auto text=image?std::wstring{}:clipboard::readText(hwnd);
         if (text.empty() && !singleLine && (image || clipboard::hasImage())) {
-            if (active().remote) return notice(L"图片保存在本机，请通过 SFTP 传输");
+            if (active().remote) return notice(L"远程窗格不粘贴本机图片路径，请用 SFTP 传输");
             auto path=clipboard::saveImage(hwnd);
             auto quoted=L"\""+path.wstring()+L"\"";
             active().selection.reset();
@@ -638,7 +639,7 @@ class Window {
             }
             case CopyPicture: copyImage(); break;
             case PasteImage: paste(true); break;
-            case CopyLine: copy(true); break;
+            case CopyLine: copy(CopyMode::cursorLine); break;
             case PasteLine: paste(false,true); break;
             case Copy: copy(); break;
             case Paste: paste(); break;
@@ -885,7 +886,7 @@ class Window {
             if (clickCount>1) {
                 auto word=p.screen.word(pt);
                 p.selection=clickCount==2?Selection{word.start,word.end}:Selection{{0,pt.y},{p.screen.columns()-1,pt.y}};
-                if (settings.copyOnSelect) copy();
+                if (settings.copyOnSelect) copy(CopyMode::automatic);
                 redraw();
                 return;
             }
@@ -899,7 +900,7 @@ class Window {
                 selecting=false;
                 ReleaseCapture();
                 if (pt==p.selection->start) p.selection.reset();
-                else if (settings.copyOnSelect) copy();
+                else if (settings.copyOnSelect) copy(CopyMode::automatic);
             }
             redraw();
         }
@@ -961,7 +962,11 @@ class Window {
             layout();
             return 0;
         }
-        case WM_GETMINMAXINFO: reinterpret_cast<MINMAXINFO*>(lp)->ptMinTrackSize={350,220}; return 0;
+        case WM_GETMINMAXINFO: {
+            int dpi=GetDpiForWindow(hwnd);
+            reinterpret_cast<MINMAXINFO*>(lp)->ptMinTrackSize={MulDiv(350,dpi,96),MulDiv(220,dpi,96)};
+            return 0;
+        }
         case WM_SETFOCUS: case WM_KILLFOCUS: redraw(); return 0;
         case WM_SETCURSOR:
             if (LOWORD(lp)==HTCLIENT) {
@@ -1079,7 +1084,10 @@ public:
                     KillTimer(hwnd,2);
                     runSearch(pressed(VK_SHIFT)?1:-1); continue;
                 }
-                if (msg.wParam=='C' && pressed(VK_MENU)) { action(ToggleCase); continue; }
+                if (msg.wParam=='C' && pressed(VK_MENU) && pressed(VK_CONTROL) && !pressed(VK_RMENU)) {
+                    action(CopyPicture); continue;
+                }
+                if (msg.wParam=='C' && pressed(VK_MENU) && !pressed(VK_CONTROL)) { action(ToggleCase); continue; }
                 if (msg.wParam=='C' && pressed(VK_CONTROL) && pressed(VK_SHIFT)) { copy(); continue; }
                 if (msg.wParam=='A' && pressed(VK_CONTROL)) { SendMessageW(searchEdit,EM_SETSEL,0,-1); continue; }
             }

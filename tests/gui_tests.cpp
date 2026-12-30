@@ -249,6 +249,24 @@ static void preview(App& app,const wchar_t* exe) {
         app.type(L"title "+name);
         app.wait([&]{return app.caption().find(name)!=std::wstring::npos;},"Preview console ready");
     };
+    app.type(L"cls & echo CLIPBOARD & title Selection");
+    app.wait([&]{
+        app.send(WM_COMMAND,SelectScreen);
+        app.send(WM_COMMAND,Copy);
+        return checkClipboard(app.window,L"CLIPBOARD") && app.caption().find(L"Selection")!=std::wstring::npos;
+    },"Selection fixture ready");
+    const auto dragPoint=[&](int x) {
+        int dpi=GetDpiForWindow(app.window);
+        return MAKELPARAM(MulDiv(x,dpi,96),MulDiv(66,dpi,96));
+    };
+    auto sequence=GetClipboardSequenceNumber();
+    app.send(WM_LBUTTONDOWN,MK_LBUTTON,dragPoint(15));
+    app.send(WM_MOUSEMOVE,MK_LBUTTON,dragPoint(132));
+    app.send(WM_LBUTTONUP,0,dragPoint(132));
+    if (sequence==GetClipboardSequenceNumber() || !checkClipboard(app.window,L"CLIPBOARD"))
+        throw std::runtime_error("Drag should automatically copy the selected text");
+    app.send(WM_COMMAND,CopyPicture);
+    if (!copiedPicture(app.window,true)) throw std::runtime_error("Auto-copy lost picture selection");
     title(L"Workspace");
     app.send(WM_COMMAND,NewTab);
     title(L"Local shell");
@@ -309,6 +327,13 @@ static void preview(App& app,const wchar_t* exe) {
     if (GetWindowLongPtrW(app.window,GWL_STYLE)&WS_POPUP) throw std::runtime_error("Fullscreen exit");
     app.send(WM_COMMAND,CloseTab);
     app.wait([&]{return app.caption().find(L"Workspace")!=std::wstring::npos;},"Restore first tab");
+    app.send(WM_COMMAND,ShowThemes);
+    press(VK_END);
+    press(VK_RETURN);
+    app.wait([&]{return capture(app.window,nullptr,5,200)==0xFBF1C7;},"Apply theme in a compact window");
+    App restored;
+    restored.launch(exe);
+    restored.wait([&]{return capture(restored.window,nullptr,5,200)==0xFBF1C7;},"Theme persists in a new process");
 }
 static void checkSftpDialog(const wchar_t* exe) {
     App local;
@@ -364,6 +389,9 @@ static void checkRemote(App& app,const wchar_t* exe) {
     waitText(L"REMOTE-READY","SSH shell requested a PTY");
     MoveWindow(app.window,15,15,650,390,TRUE);
     waitText(L"SIZE-UPDATED","Remote PTY resize");
+    // The fixture only accepts the exact input below. Pasting a local path would change it.
+    putBitmap(app.window);
+    app.send(WM_COMMAND,PasteImage);
     app.type(L"test-input-中文");
     waitText(L"SSH-OK 中文回显","Interactive SSH and UTF-8 output");
     app.type(L"finish");

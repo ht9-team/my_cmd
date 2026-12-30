@@ -43,6 +43,7 @@ static void history() {
     CHECK(s.historySize()==2);
     s.scrollView(10);
     CHECK(s.offset()==2 && s.selection({0,0},{3,1})==L"5\r\n67");
+    CHECK(s.cursorLine()==L"9" && s.offset()==2);
     s.resize(8,2);
     CHECK(s.selection({0,0},{7,1})==L"5\r\n67");
     s.scrollView(-10);

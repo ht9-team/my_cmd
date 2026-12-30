@@ -110,6 +110,7 @@ static void input() {
     CHECK(keySequence('C',false,true,false,false)=="\x03");
     CHECK(keySequence(VK_F12,false,false,false,false)=="\x1b[24~");
     CHECK(pasteSequence("a\r\nb\nc",true)=="\x1b[200~a\rb\rc\x1b[201~");
+    CHECK(pasteSequence("中\tA\003\033\177B",false)=="中\tAB");
     CHECK(mouseSequence(0,2,9,true,true)=="\x1b[<0;3;10m");
     CHECK(wide(utf8(L"终端 🎨"))==L"终端 🎨");
 }

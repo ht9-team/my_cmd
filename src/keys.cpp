@@ -37,7 +37,9 @@ std::string pasteSequence(std::string text, bool bracketed) {
     std::string out;
     for (size_t i=0;i<text.size();++i) {
         if (text[i] == '\r' && i+1 < text.size() && text[i+1] == '\n') continue;
-        if (text[i] != '\x1b' && text[i] != '\0') out += text[i]=='\n' ? '\r' : text[i];
+        auto c=static_cast<unsigned char>(text[i]);
+        if ((c>=32 && c!=127) || c=='\t' || c=='\r' || c=='\n')
+            out += c=='\n' ? '\r' : char(c);
     }
     return bracketed ? "\x1b[200~"+out+"\x1b[201~" : out;
 }

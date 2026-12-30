@@ -55,8 +55,10 @@ struct App {
         if (!SendMessageTimeoutW(window,msg,wp,0,SMTO_ABORTIFHUNG,3500,&result))
             throw std::runtime_error("Window is not responding");
     }
-    void type(const std::wstring& command) {
+    void type(const std::wstring& command,bool keyboard=false) {
         for (wchar_t c:command) send(WM_CHAR,c);
+        // Keep synthetic characters and CR in the same queue for multi-command scenarios.
+        if (!keyboard) return send(WM_CHAR,L'\r');
         PostMessageW(window,WM_KEYDOWN,VK_RETURN,1);
         PostMessageW(window,WM_KEYUP,VK_RETURN,1);
     }
@@ -172,29 +174,20 @@ static void checkPackage(App& app,const wchar_t* exe) {
     if (!GetExitCodeProcess(app.pi.hProcess,&code) || code!=0) throw std::runtime_error("Probe exit status");
 }
 static void preview(App& app,const wchar_t* exe) {
-    app.launch(exe);
+    app.launch(exe,L"cmd.exe /D /Q");
     MoveWindow(app.window,10,10,1020,620,TRUE);
     auto title=[&](const std::wstring& name) {
         app.type(L"title "+name);
         app.wait([&]{return app.caption().find(name)!=std::wstring::npos;},"Preview console ready");
     };
-    app.type(L"prompt $G$S");
-    app.type(L"cls");
-    app.type(L"ver");
-    app.type(L"dir /b portable");
     title(L"Workspace");
     app.send(WM_COMMAND,NewTab);
     title(L"Local shell");
-    app.type(L"prompt $G$S");
-    app.type(L"cls");
-    app.type(L"cd portable");
-    app.type(L"dir /b");
-    title(L"Build output");
+    app.type(L"prompt $G$S & cls & cd portable & dir /b & title Build output");
+    app.wait([&]{return app.caption().find(L"Build output")!=std::wstring::npos;},"Build output preview");
     app.send(WM_COMMAND,Right);
-    app.type(L"prompt $G$S");
-    app.type(L"cls");
-    app.type(L"plink -V");
-    title(L"SSH tools");
+    app.type(L"prompt $G$S & cls & plink -V & title SSH tools");
+    app.wait([&]{return app.caption().find(L"SSH tools")!=std::wstring::npos;},"SSH tools preview");
     Sleep(200);
     capture(app.window,"terminal.bmp");
     app.send(WM_COMMAND,SearchBuffer);
@@ -261,7 +254,7 @@ int wmain(int argc,wchar_t** argv) {
             return (in>>text) && text=="mycmd-interactive";
         },"Interactive shell via ConPTY");
         std::filesystem::remove(file);
-        app.type(L"title MYCMD_OUTPUT_OK");
+        app.type(L"title MYCMD_OUTPUT_OK",true);
         app.wait([&]{return app.caption().find(L"MYCMD_OUTPUT_OK")!=std::wstring::npos;},"Shell output via OSC");
         MoveWindow(app.window,20,20,880,540,TRUE);
         app.send(WM_COMMAND,NewTab);

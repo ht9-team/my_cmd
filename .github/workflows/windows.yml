@@ -24,6 +24,7 @@ jobs:
       - name: Exercise terminal, GUI and actual shell sessions
         run: ctest --test-dir build -C Release --output-on-failure --no-tests=error
       - name: Stage portable app
+        id: stage
         run: cmake --install build --config Release --prefix portable
       - name: Inspect static linkage and bundled tool versions
         run: ./tests/check-package.ps1
@@ -45,12 +46,15 @@ jobs:
           path: '*.png'
           if-no-files-found: warn
       - name: Verify Chinese input, output and clipboard in the portable app
+        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
         timeout-minutes: 2
         run: .\build\Release\gui_tests.exe (Resolve-Path .\portable\my_cmd.exe).Path --package
       - uses: actions/setup-python@v6
+        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
         with:
           python-version: '3.12'
       - name: Test SSH, host key checking and file transfers on loopback
+        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
         timeout-minutes: 3
         run: |
           python -m pip install --disable-pip-version-check asyncssh==2.25.0

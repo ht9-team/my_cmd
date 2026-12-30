@@ -1,7 +1,7 @@
 # Features
 
 ## Purpose
-维护纯 C++ Windows 图形终端，在独立会话中运行本机命令行程序。
+维护纯 C++ Windows 图形终端，在独立会话中运行本地和远程命令行程序。
 
 ## Status Rules
 implemented 表示实现已入库，验收结果以对应提交的 Windows CI 和人工检查为准。deferred 表示暂缓。
@@ -28,8 +28,13 @@ implemented 表示实现已入库，验收结果以对应提交的 Windows CI �
 - 实现：src/remote.cpp、src/connect.cpp、cmake/Putty.cmake、cmake/PlinkConsole.cmake。独立编译上游 C 工具，应用层保持 C++20。
 - 风险与后续：升级时检查前端补丁、许可、运行库依赖和交互式终端兼容性。
 
+### 界面与易用性 · implemented
+- 目标与结果：标签可排序，分隔条可拖动，状态栏显示缩放和活动信息。支持按单词与整行选择、查找历史和热加载配置。
+- 实现：src/chrome.cpp 统一绘制和点击区域，src/buffer.cpp 将 UTF-16 匹配位置映射到双宽单元格，src/main.cpp 分派快捷键。
+- 风险与后续：继续验证变更 DPI 时的编辑框及超长逻辑行。终端逻辑区和备用屏幕分离，重排不会改变全屏程序的字符网格规则。
+
 ## Planned Features
-- implemented · 窗格历史搜索与可拖动分隔条已接入，继续覆盖缩放边界。
+- deferred · 图片协议和复杂字形簇需要独立的布局与资源管理测试。
 
 ## Technical Principles
 GUI、会话和终端核心均使用 C++20，系统 API 提供窗口、输入、绘制和伪控制台。第三方组件从固定版本源码构建并静态链接。

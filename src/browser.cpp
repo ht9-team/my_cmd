@@ -1,5 +1,6 @@
 #include "browser.hpp"
 #include "clipboard.hpp"
+#include "preferences.hpp"
 #include <commdlg.h>
 #include <algorithm>
 #include <cmath>
@@ -35,6 +36,7 @@ void Browser::pick(HWND window,const Path& start) {
     if (GetOpenFileNameW(&o)) browse(buffer.c_str());
 }
 void Browser::browse(const Path& requested,const Path& focus,bool refresh) {
+    ++revision;
     loader.submit(owner,{PreviewRequest::list,requested,focus,0,false,refresh});
     open=listing=loading=true;
     hint.clear();
@@ -59,6 +61,8 @@ std::wstring Browser::title() const {
     auto name=(selected.empty()?folder:selected).filename().wstring();
     if (pageCount>1) name+=L" ["+std::to_wstring(requestedPage+1)+L"/"+std::to_wstring(pageCount)+L"]";
     if (source) name+=L" · 源码";
+    if (!matches.empty()) name+=L" · 匹配 "+std::to_wstring(currentHit+1)+L"/"+std::to_wstring(matches.size());
+    if (image && zoom==1) name+=L" · 100%";
     return name+L"  ·  文件预览";
 }
 void Browser::receive() {
@@ -108,10 +112,14 @@ void Browser::step(int by) {
     if (!items.empty()) select(std::clamp(index+by,0,int(items.size())-1));
 }
 void Browser::resetPreview() {
+    ++revision;
+    matches.clear();
+    query.clear();
+    seekHit=false;
     source=dragging=false;
     width=height=0;
     measured=extent=scroll=limit=panX=panY=0;
-    zoom=1;
+    zoom=0;
     rows.clear();
     image.reset();
     illustrations.clear();
@@ -128,14 +136,84 @@ void Browser::requestFile(uintmax_t page,bool asSource) {
     requestedPage=page;
     loader.submit(owner,{PreviewRequest::file,selected,{},page,asSource});
 }
+float Browser::imageScale() const {
+    if (zoom>0) return zoom;
+    return std::max(0.001f,std::min({1.f,(body.w-32*scale)/width,(body.h-32*scale)/height}));
+}
 void Browser::magnify(float factor) {
-    zoom=factor?std::clamp(zoom*factor,0.1f,16.f):1;
-    if (!factor) panX=panY=0;
+    if (!factor) { zoom=panX=panY=0; return; }
+    float old=imageScale();
+    zoom=std::clamp(old*factor,0.001f,16.f);
+    panX*=zoom/old;
+    panY*=zoom/old;
 }
 void Browser::format() {
     if (!document.markdown) return;
     requestFile(0,!source);
 }
+void Browser::jump(size_t which) {
+    currentHit=which;
+    seekHit=true;
+    hint=L"匹配 "+std::to_wstring(which+1)+L" / "+std::to_wstring(matches.size())+
+        (matches.size()==10000?L"+":L"")+L"    F3 下一处    Shift+F3 上一处    Esc 清除";
+}
+void Browser::locate(bool files) try {
+    if (listing || (!files && loading)) return;
+    if (!files && document.blocks.empty()) { hint=L"请先打开文本、源码或 Markdown"; return; }
+    // The picker pumps window messages. Discard a choice if the underlying
+    // file or folder was replaced while the dialog was open.
+    auto stamp=revision;
+    if (files) {
+        auto id=showPicker(owner,L"My Cmd · 定位文件",L"按名称筛选当前目录，显示前 200 项",
+            [&](std::wstring_view keyword,bool) {
+                PickerRows choices;
+                for (size_t i=0;i<items.size() && choices.size()<200;++i) {
+                    auto name=items[i].path.filename().wstring();
+                    if (!keyword.empty() && FindStringOrdinal(FIND_FROMSTART,name.data(),int(name.size()),
+                        keyword.data(),int(keyword.size()),TRUE)<0) continue;
+                    if (items[i].directory) name+=L"   [文件夹]";
+                    choices.emplace_back(unsigned(i+1),std::move(name));
+                }
+                return choices;
+            });
+        if (open && revision==stamp && id && id<=items.size()) {
+            if (items[id-1].directory) browse(items[id-1].path);
+            else select(int(id-1));
+        }
+        return;
+    }
+    std::wstring keyword;
+    std::vector<TextHit> found;
+    bool matchCase=sensitive;
+    auto id=showPicker(owner,L"My Cmd · 查找本页文字",L"前 200 项 · F3 继续",
+        [&](std::wstring_view input,bool exact) {
+            keyword=input;
+            found=document.findText(input,exact);
+            std::erase_if(found,[&](auto& hit){ return illustrations.contains(hit.block); });
+            PickerRows choices;
+            for (size_t i=0;i<std::min<size_t>(found.size(),200);++i) {
+                auto hit=found[i];
+                const auto& block=document.blocks[hit.block];
+                const auto& text=block.cells[hit.cell].text;
+                size_t start=hit.start>12?hit.start-12:0;
+                if (start && text[start]>=0xdc00 && text[start]<=0xdfff) --start;
+                auto snippet=text.substr(start,96);
+                if (!snippet.empty() && snippet.back()>=0xd800 && snippet.back()<=0xdbff) snippet.pop_back();
+                for (auto& ch:snippet) if (ch<L' ') ch=L' ';
+                if (start) snippet.insert(0,L"…");
+                std::wstring label=block.kind==Block::text?L"行 ":L"段 ";
+                label+=std::to_wstring(hit.block+1)+L"    "+snippet;
+                choices.emplace_back(unsigned(i+1),std::move(label));
+            }
+            return choices;
+        },query,&matchCase);
+    if (open && revision==stamp && id && id<=found.size()) {
+        query=std::move(keyword);
+        matches=std::move(found);
+        sensitive=matchCase;
+        jump(id-1);
+    }
+} catch (const std::exception& e) { hint=wide(e.what()); }
 void Browser::copy(HWND window,bool path) try {
     if (path) {
         if (!clipboard::writeText(window,(selected.empty()?folder:selected).wstring())) throw std::runtime_error("无法复制路径");
@@ -154,9 +232,21 @@ void Browser::copy(HWND window,bool path) try {
     }
 } catch (const std::exception& e) { hint=wide(e.what()); }
 Browser::Result Browser::key(HWND window,unsigned vk,bool ctrl,bool shift) {
+    if (vk==VK_ESCAPE && !matches.empty()) {
+        matches.clear();
+        seekHit=false;
+        hint.clear();
+        return Result::stay;
+    }
     if (vk==VK_ESCAPE) return Result::exit;
     if (ctrl && vk=='O') return Result::pick;
     if (listing) return Result::unchanged;
+    if (ctrl && (vk=='P' || vk=='F')) { locate(vk=='P'); return Result::stay; }
+    if (vk==VK_F3) {
+        if (matches.empty()) locate(false);
+        else jump((currentHit+(shift?matches.size()-1:1))%matches.size());
+        return Result::stay;
+    }
     if (pageCount>1 && (vk==VK_F7 || vk==VK_F8)) {
         vk=vk==VK_F7?VK_PRIOR:VK_NEXT;
         ctrl=true;
@@ -179,7 +269,8 @@ Browser::Result Browser::key(HWND window,unsigned vk,bool ctrl,bool shift) {
     else if (image) {
         if (vk==VK_OEM_PLUS || vk==VK_ADD) magnify(1.25f);
         if (vk==VK_OEM_MINUS || vk==VK_SUBTRACT) magnify(0.8f);
-        if (vk=='0') magnify(0);
+        if (vk=='0' || vk==VK_NUMPAD0) magnify(0);
+        if (vk=='1' || vk==VK_NUMPAD1) { zoom=1; panX=panY=0; }
         if (vk==VK_LEFT || vk==VK_RIGHT) step(vk==VK_LEFT?-1:1);
     } else {
         if (vk==VK_HOME) scroll=0;
@@ -200,7 +291,9 @@ Browser::Result Browser::mouse(HWND window,UINT msg,float x,float y) {
     if (choose.contains(x,y)) return Result::pick;
     if (listing) return Result::unchanged;
     if (!folder.empty() && launch.contains(x,y)) return Result::terminal;
-    if (up.contains(x,y)) parent();
+    if (fileSearch.contains(x,y)) locate(true);
+    else if (textSearch.contains(x,y)) locate(false);
+    else if (up.contains(x,y)) parent();
     else if (hover>=0) {
         if (msg==WM_LBUTTONDBLCLK && items[hover].directory) browse(items[hover].path);
         else if (hover!=index) select(hover);
@@ -213,9 +306,17 @@ Browser::Result Browser::mouse(HWND window,UINT msg,float x,float y) {
     }
     return Result::stay;
 }
-void Browser::wheel(float x,int steps,bool ctrl) {
+void Browser::wheel(float x,float y,int steps,bool ctrl) {
     if (x<list.w && !ctrl) first=std::clamp(first-3*steps,0,std::max(0,int(items.size())-visible));
-    else if (image) magnify(std::pow(1.15f,float(steps)));
+    else if (image) {
+        auto old=imageScale();
+        magnify(std::pow(1.15f,float(steps)));
+        if (body.contains(x,y)) {
+            float adjustment=1-zoom/old;
+            panX+=(x-body.x-body.w/2)*adjustment;
+            panY+=(y-body.y-body.h/2)*adjustment;
+        }
+    }
     else scroll=std::max(0.f,scroll-steps*64.f*scale);
 }
 
@@ -275,12 +376,46 @@ void Browser::measure(Renderer& r,float available,float until) {
         rows.push_back(std::move(row));
     }
 }
+void Browser::highlight(Renderer& r,const Settings& t,IDWriteTextLayout* layout,float x,float y) {
+    // A hit may wrap over several visual lines or cross a styled text run.
+    std::vector<DWRITE_HIT_TEST_METRICS> regions(8);
+    UINT32 count=0;
+    auto get=[&]{
+        return layout->HitTestTextRange(matches[currentHit].start,UINT32(query.size()),x,y,
+                                        regions.data(),UINT32(regions.size()),&count);
+    };
+    if (FAILED(get())) {
+        if (count<=regions.size()) return;
+        regions.resize(count);
+        if (FAILED(get())) return;
+    }
+    for (UINT32 i=0;i<count;++i) {
+        auto& region=regions[i];
+        r.fill({region.left,region.top,region.width,region.height},t.accent,0.35f);
+    }
+}
 void Browser::drawDocument(Renderer& r,const Settings& t) {
     float s=scale;
     float margin=(document.markdown && !source?28:12)*s;
     float w=std::min(900*s,std::max(40*s,body.w-margin*2));
     float left=body.x+(body.w-w)/2;
-    measure(r,w,scroll+body.h*1.5f);
+    if (w!=measured && !matches.empty()) seekHit=true;
+    bool distant=seekHit && !matches.empty() && (w!=measured || matches[currentHit].block>=rows.size());
+    measure(r,w,distant?1e9f:scroll+body.h*1.5f);
+    if (seekHit && !matches.empty()) {
+        auto hit=matches[currentHit];
+        if (hit.block>=rows.size()) InvalidateRect(owner,nullptr,FALSE);
+        else {
+            const auto& row=rows[hit.block];
+            float x=0,y=0;
+            DWRITE_HIT_TEST_METRICS metrics{};
+            if (hit.cell<row.cells.size())
+                row.cells[hit.cell]->HitTestTextPosition(hit.start,FALSE,&x,&y,&metrics);
+            scroll=std::max(0.f,row.y+y+18*s-body.h*0.35f);
+            seekHit=false;
+            if (rows.size()<document.blocks.size() && scroll+body.h>extent) InvalidateRect(owner,nullptr,FALSE);
+        }
+    }
     limit=std::max(0.f,extent+38*s-body.h);
     // Keep the requested position across frames while measuring a distant End.
     float displayed=std::clamp(scroll,0.f,limit);
@@ -335,6 +470,8 @@ void Browser::drawDocument(Renderer& r,const Settings& t) {
             auto layout=row.cells[i].Get();
             if (table && i) r.fill({x+i*cw,y,s,row.h},t.surface(19));
             float tx=x+i*cw+(table?10:code?14:0)*s,ty=y+(table?7:code?12:0)*s;
+            if (!matches.empty() && matches[currentHit].block==size_t(it-rows.begin()) &&
+                matches[currentHit].cell==i) highlight(r,t,layout,tx,ty);
             for (auto& style:part.spans) {
                 if (style.style==Span::link || style.style==Span::code || style.style>=Span::keyword)
                     layout->SetDrawingEffect(brush(style.style),{style.start,style.length});
@@ -353,24 +490,24 @@ void Browser::drawDocument(Renderer& r,const Settings& t) {
     }
 }
 void Browser::drawImage(Renderer& r,const Settings& t) {
-    float fit=std::min({1.f,(body.w-32*scale)/width,(body.h-32*scale)/height});
-    float k=std::max(0.001f,fit)*zoom;
+    float k=imageScale();
     float w=k*width,h=k*height;
     auto bound=[](float v,float a) {return std::clamp(v,-std::max(a,0.f),std::max(a,0.f));};
     panX=bound(panX,(w-body.w)/2+16*scale);
     panY=bound(panY,(h-body.h)/2+16*scale);
     Rect target{body.x+(body.w-w)/2+panX,body.y+(body.h-h)/2+panY,w,h};
-    if (!bitmap || r.printTarget) {
-        bitmap.Reset();
-        if (FAILED(upload(r.target,*image,&bitmap))) {
+    if (k==1) { target.x=std::round(target.x); target.y=std::round(target.y); }
+    Ptr<ID2D1Bitmap> printed;
+    auto& pixels=r.printTarget?printed:bitmap;
+    if (!pixels) {
+        if (FAILED(upload(r.target,*image,&pixels))) {
             r.text(L"当前设备无法显示此尺寸的图片",body,t.foreground);
             return;
         }
     }
     r.fill(target,t.surface(9));
-    r.target->DrawBitmap(bitmap.Get(),target.bounds(),1,k>=3?D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR:
+    r.target->DrawBitmap(pixels.Get(),target.bounds(),1,k==1 || k>=3?D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR:
                          D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
-    if (r.printTarget) bitmap.Reset();
     percent=int(std::round(k*100));
 }
 
@@ -415,7 +552,9 @@ void Browser::draw(Renderer& r,Rect client,const Settings& t) {
     }
     r.icon(Icon::Close,close,muted);
     r.strong(L"文件",{16*s,top,48*s,bar},ink);
-    r.code(std::to_wstring(items.size())+(items.size()==20000?L"+":L""),{57*s,top,sidebar-62*s,bar},muted);
+    fileSearch={sidebar-37*s,top+6*s,30*s,30*s};
+    r.icon(Icon::Search,fileSearch,muted);
+    r.code(std::to_wstring(items.size())+(items.size()==20000?L"+":L""),{57*s,top,sidebar-96*s,bar},muted);
     r.target->PushAxisAlignedClip(list.bounds(),D2D1_ANTIALIAS_MODE_ALIASED);
     for (int i=first;i<std::min(first+visible+1,int(items.size()));++i) {
         auto& item=items[i];
@@ -440,7 +579,12 @@ void Browser::draw(Renderer& r,Rect client,const Settings& t) {
     r.target->PopAxisAlignedClip();
     auto name=selected.empty()?L"文件预览":selected.filename().wstring();
     bool controls=body.w>350*s && (document.markdown || image);
-    float available=body.w-(controls?180:30)*s;
+    textSearch={};
+    if (!loading && !document.blocks.empty()) {
+        textSearch={w-(controls?163:41)*s,top+6*s,30*s,30*s};
+        r.icon(Icon::Search,textSearch,muted);
+    }
+    float available=body.w-(controls?180:30)*s-(textSearch.w?30*s:0);
     r.text(name,{body.x+18*s,top,available,bar},ink);
     r.fill({body.x,top+bar-s,body.w,s},line);
     mode=minus=plus={};
@@ -476,8 +620,9 @@ void Browser::draw(Renderer& r,Rect client,const Settings& t) {
     r.text(loading?L"正在加载…":hint.empty()?(info.empty()?L"↑ ↓ 选择文件    Enter 打开目录":info):hint,
            {16*s,h-foot,(narrow?w-24*s:w-376*s),foot},muted);
     if (!narrow) {
-        auto keys=pageCount>1?L"Ctrl+PgUp / PgDn 翻页    Ctrl+C 复制本页":image?L"滚轮缩放     拖动平移     Ctrl+C 复制     Esc 关闭":
-                        L"Ctrl+O 打开     Ctrl+C 复制     Esc 返回终端";
+        auto keys=pageCount>1?L"Ctrl+F 查找本页    F7 / F8 翻页    Ctrl+C 复制本页":
+                  image?L"滚轮缩放    1 原始尺寸    0 适应窗口    Ctrl+C 复制":
+                        L"Ctrl+P 定位文件    Ctrl+F 查找    Esc 返回终端";
         r.text(keys,{w-338*s,h-foot,326*s,foot},muted);
     }
 }

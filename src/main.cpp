@@ -959,7 +959,10 @@ class Window {
                     openRemote(*remote);
                 break;
             case ShowThemes: if (gallery.open) finishGallery(false); else showGallery(); break;
-            case SearchBuffer: showSearch(true); break;
+            case SearchBuffer:
+                if (browser.open) browserAction(browser.key(hwnd,'F',true,false));
+                else showSearch(true);
+                break;
             case DismissSearch: showSearch(false); break;
             case FindPrevious: runSearch(-1); break;
             case FindNext: runSearch(1); break;
@@ -1152,6 +1155,7 @@ class Window {
                 auto id=settings.keys.action(vk);
                 if (id==Browse) browserAction(Browser::Result::exit);
                 else if (id==Copy) browserAction(browser.key(hwnd,'C',true,true));
+                else if (id==SearchBuffer) action(SearchBuffer);
                 return true;
             }
             browserAction(browser.key(hwnd,vk,ctrl,shift));
@@ -1376,7 +1380,8 @@ class Window {
         if (browser.open) {
             POINT pos{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
             ScreenToClient(hwnd,&pos);
-            browser.wheel(float(pos.x),steps,(wp&MK_CONTROL)!=0);
+            browser.wheel(float(pos.x),float(pos.y),steps,(wp&MK_CONTROL)!=0);
+            caption();
             redraw();
             return;
         }

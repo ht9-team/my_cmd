@@ -7,6 +7,7 @@
 #include <cwchar>
 #include <cstring>
 #include <array>
+#include <algorithm>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
@@ -737,6 +738,35 @@ static void checkViewer(const wchar_t* exe) {
     auto ready=[&](const wchar_t* name) {
         app.wait([&]{return app.caption().find(name)!=std::wstring::npos;},"Asynchronous preview ready");
     };
+    auto find=[&](bool files,const wchar_t* query,int expected,bool checkCase=false) {
+        if (files) {
+            RECT rc{};
+            GetClientRect(app.window,&rc);
+            float scale=GetDpiForWindow(app.window)/96.f;
+            float width=float(rc.right);
+            float side=width<660*scale?std::min(166*scale,width*0.34f):std::clamp(width*0.24f,214*scale,300*scale);
+            auto point=MAKELPARAM(int(side-22*scale),int(71*scale));
+            PostMessageW(app.window,WM_LBUTTONDOWN,MK_LBUTTON,point);
+            PostMessageW(app.window,WM_LBUTTONUP,0,point);
+        } else PostMessageW(app.window,WM_COMMAND,SearchBuffer,0);
+        HWND dlg=nullptr;
+        app.wait([&]{
+            dlg=GetWindow(app.window,GW_ENABLEDPOPUP);
+            return dlg && dlg!=app.window && IsWindowVisible(dlg) && GetDlgItem(dlg,IDC_QUERY);
+        },"Native preview search");
+        SendDlgItemMessageW(dlg,IDC_QUERY,WM_SETTEXT,0,reinterpret_cast<LPARAM>(query));
+        auto count=[&]{return SendDlgItemMessageW(dlg,IDC_RESULTS,LB_GETCOUNT,0,0);};
+        if (count()!=expected) throw std::runtime_error("Unexpected preview matches");
+        if (checkCase) {
+            SendDlgItemMessageW(dlg,IDC_FIND_CASE,BM_CLICK,0,0);
+            if (count()!=0 || IsWindowEnabled(GetDlgItem(dlg,IDOK))) throw std::runtime_error("Case filter");
+            SendDlgItemMessageW(dlg,IDC_FIND_CASE,BM_CLICK,0,0);
+            if (count()!=expected) throw std::runtime_error("Case filter reset");
+            capture(dlg,"find-text.bmp");
+        }
+        PostMessageW(dlg,WM_COMMAND,IDOK,0);
+        app.wait([&]{return !IsWindow(dlg);},"Confirm preview search");
+    };
     ready(L"README.md");
     capture(app.window,"markdown.bmp");
     press(VK_END);
@@ -744,10 +774,19 @@ static void checkViewer(const wchar_t* exe) {
     press(VK_HOME);
     app.send(WM_COMMAND,Copy);
     if (!checkClipboard(app.window,L"# My Cmd")) throw std::runtime_error("Markdown source clipboard");
+    find(false,L"ctrl + alt",2,true);
+    ready(L"匹配 1/2");
+    press(VK_F3);
+    ready(L"匹配 2/2");
+    capture(app.window,"found-table.bmp");
+    press(VK_F3);
+    ready(L"匹配 1/2");
+    press(VK_ESCAPE);
+    if (app.caption().find(L"匹配")!=std::wstring::npos) throw std::runtime_error("Clear search without closing preview");
     press(VK_F4);
     ready(L"源码");
     capture(app.window,"source.bmp");
-    press(VK_UP);
+    find(true,L"NoTeS.TXT",1);
     ready(L"Notes.txt");
     capture(app.window,"text.bmp");
     app.send(WM_COMMAND,Copy);
@@ -761,13 +800,23 @@ static void checkViewer(const wchar_t* exe) {
     app.send(WM_COMMAND,Copy);
     if (!copiedPicture(app.window,false)) throw std::runtime_error("Image file preview to clipboard");
     press(VK_ADD);
+    press('1');
+    ready(L"100%");
+    capture(app.window,"actual-size.bmp");
     press('0');
+    if (app.caption().find(L"100%")!=std::wstring::npos) throw std::runtime_error("Reset image zoom");
     press(VK_DOWN);
     ready(L"trace.log [1/");
     app.send(WM_COMMAND,Copy);
     if (!checkClipboard(app.window,L"event 0 ")) throw std::runtime_error("First log page");
+    find(false,L"event 400 ",1);
+    ready(L"匹配 1/1");
+    Sleep(350);
+    capture(app.window,"found-log.bmp");
     press(VK_F8);
     ready(L"trace.log [2/");
+    if (app.caption().find(L"匹配")!=std::wstring::npos) throw std::runtime_error("Stale page match");
+    std::cout<<"File picker, case filter, Markdown table, F3, image zoom and page search OK\n";
     app.send(WM_COMMAND,Copy);
     if (!checkClipboard(app.window,L"path=src/preview.cpp") || checkClipboard(app.window,L"event 0 "))
         throw std::runtime_error("Next log page");

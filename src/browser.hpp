@@ -28,10 +28,19 @@ class Browser {
     size_t generation=0;
     int percent=100,index=-1,first=0,visible=1,hover=-1;
     bool source=false,dragging=false;
-    float scroll=0,limit=0,zoom=1,panX=0,panY=0,prevX=0,prevY=0;
+    float scroll=0,limit=0,zoom=0,panX=0,panY=0,prevX=0,prevY=0;
     float scale=1,measured=0,extent=0;
     std::wstring info,error,hint;
     Rect area,list,body,up,choose,launch,close,mode,minus,plus;
+    Rect fileSearch,textSearch;
+    std::wstring query;
+    std::vector<TextHit> matches;
+    size_t currentHit=0,revision=0;
+    bool sensitive=false,seekHit=false;
+    void locate(bool files);
+    void jump(size_t which);
+    void highlight(Renderer& r,const Settings& settings,IDWriteTextLayout* layout,float x,float y);
+    float imageScale() const;
     void select(int i);
     void resetPreview();
     void requestFile(uintmax_t page,bool asSource);
@@ -56,7 +65,7 @@ public:
     void draw(Renderer& r,Rect client,const Settings& t);
     Result key(HWND window,unsigned vk,bool ctrl,bool shift);
     Result mouse(HWND window,UINT msg,float x,float y);
-    void wheel(float x,int steps,bool ctrl);
+    void wheel(float x,float y,int steps,bool ctrl);
     void release() { dragging=false; }
     void dismiss();
 };

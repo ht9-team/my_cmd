@@ -204,6 +204,26 @@ Document Document::read(const std::filesystem::path& file,bool md,uintmax_t requ
     doc.format(doc.markdown && !sourceOnly);
     return doc;
 }
+std::vector<TextHit> Document::findText(std::wstring_view query,bool sensitive) const {
+    std::vector<TextHit> hits;
+    if (query.empty()) return hits;
+    for (size_t row=0;row<blocks.size();++row) {
+        const auto& cells=blocks[row].cells;
+        for (size_t col=0;col<cells.size();++col) {
+            const auto& text=cells[col].text;
+            for (size_t pos=0;pos+query.size()<=text.size();) {
+                int delta=FindStringOrdinal(FIND_FROMSTART,text.data()+pos,int(text.size()-pos),
+                                            query.data(),int(query.size()),!sensitive);
+                if (delta<0) break;
+                pos+=delta;
+                hits.push_back({row,col,unsigned(pos)});
+                if (hits.size()==10000) return hits;
+                pos+=query.size();
+            }
+        }
+    }
+    return hits;
+}
 void Document::format(bool render) {
     blocks.clear();
     if (!render) {

@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 
 struct Span {
@@ -21,6 +22,10 @@ struct Block {
     size_t imageEnd=0;
     std::vector<RichText> cells;
 };
+struct TextHit {
+    size_t block,cell;
+    unsigned start;
+};
 struct Document {
     std::wstring source,encoding,language;
     std::vector<Block> blocks;
@@ -28,5 +33,6 @@ struct Document {
     uintmax_t page=0,pages=1;
     void highlight();
     void format(bool render);
+    std::vector<TextHit> findText(std::wstring_view query,bool sensitive) const;
     static Document read(const std::filesystem::path& file,bool markdown,uintmax_t page=0,bool sourceOnly=false);
 };

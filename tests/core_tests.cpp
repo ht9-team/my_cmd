@@ -269,8 +269,19 @@ static void documents(const std::filesystem::path& path) {
     CHECK(d.blocks[3].header && d.blocks[4].cells[1].text==L"42");
     CHECK(d.blocks[5].kind==Block::code && d.blocks[5].cells[0].text==L"int main();");
     CHECK(d.blocks[5].cells[0].spans.at(0).style==Span::keyword);
+    auto match=d.findText(L"VALUE",false);
+    CHECK(match.size()==1 && match.front().block==3 && match.front().cell==1 && !match.front().start);
+    CHECK(d.findText(L"VALUE",true).empty() && d.findText(L"",false).empty());
+    CHECK(d.findText(L"Hello gone",true).size()==1 && d.findText(L"**",true).empty());
     d.format(false);
     CHECK(d.blocks[0].cells[0].text==L"# 中文标题");
+    CHECK(d.findText(L"**",true).size()==2);
+    Document repeated;
+    repeated.source=L"🚀中文 中文\n"+std::wstring(30000,L'x');
+    repeated.format(false);
+    auto hits=repeated.findText(L"中文",true);
+    CHECK(hits.size()==2 && hits[0].start==2 && hits[1].start==5);
+    CHECK(repeated.findText(L"x",false).size()==10000);
     // GitHub-style bare URLs are resolved after emphasis. All three marks
     // must remain traversable in the UTF-16 build.
     for (auto [mark,style]:{std::pair{L"**",Span::bold},std::pair{L"_",Span::italic},

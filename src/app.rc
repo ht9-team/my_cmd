@@ -69,15 +69,16 @@ FONT 10, "Microsoft YaHei UI"
 BEGIN
     EDITTEXT IDC_QUERY,10,10,283,17,ES_AUTOHSCROLL
     LISTBOX IDC_RESULTS,10,34,283,163,LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_TABSTOP | WS_BORDER
-    LTEXT "输入中文或英文筛选，↑ ↓ 选择", -1, 10,207,157,13
+    LTEXT "输入中文或英文筛选，↑ ↓ 选择", IDC_PICK_HINT, 10,207,157,13
+    AUTOCHECKBOX "区分大小写", IDC_FIND_CASE,97,205,70,15
     DEFPUSHBUTTON "执行", IDOK,170,203,58,19
     PUSHBUTTON "取消", IDCANCEL,235,203,58,19
 END
 
 IDI_MYCMD ICON "my_cmd.ico"
 1 VERSIONINFO
-FILEVERSION 0,10,0,0
-PRODUCTVERSION 0,10,0,0
+FILEVERSION 0,11,0,0
+PRODUCTVERSION 0,11,0,0
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0
 FILEOS 0x40004L
@@ -88,11 +89,11 @@ BEGIN
     BLOCK "040904B0"
     BEGIN
       VALUE "FileDescription", "My Cmd terminal for Windows\0"
-      VALUE "FileVersion", "0.10.0\0"
+      VALUE "FileVersion", "0.11.0\0"
       VALUE "InternalName", "my_cmd\0"
       VALUE "OriginalFilename", "my_cmd.exe\0"
       VALUE "ProductName", "My Cmd\0"
-      VALUE "ProductVersion", "0.10.0\0"
+      VALUE "ProductVersion", "0.11.0\0"
     END
   END
   BLOCK "VarFileInfo"

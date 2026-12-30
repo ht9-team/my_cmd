@@ -113,44 +113,26 @@ INT_PTR CALLBACK optionsProc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp) try {
 }
 
 struct Palette {
-    const Shortcuts& keys;
+    const PickerFilter& choices;
+    const wchar_t* title;
+    const wchar_t* prompt;
+    std::wstring_view seed;
+    bool* matchCase;
     WNDPROC original=nullptr;
     void filter(HWND dlg) const {
         auto query=readText(dlg,IDC_QUERY);
         auto list=GetDlgItem(dlg,IDC_RESULTS);
+        bool sensitive=matchCase && IsDlgButtonChecked(dlg,IDC_FIND_CASE)==BST_CHECKED;
+        auto rows=choices(query,sensitive);
         SendMessageW(list,WM_SETREDRAW,FALSE,0);
         SendMessageW(list,LB_RESETCONTENT,0,0);
-        auto add=[&](unsigned action,const wchar_t* title,const std::wstring& alias) {
-            auto label=std::wstring(title)+keys.label(action,L"      ");
-            auto text=label+L" "+alias;
-            if (!query.empty() && FindNLSStringEx(LOCALE_NAME_INVARIANT,FIND_FROMSTART|NORM_IGNORECASE,
-                text.c_str(),int(text.size()),query.c_str(),int(query.size()),nullptr,nullptr,nullptr,0)<0) return;
+        for (auto& [id,label]:rows) {
             auto i=SendMessageW(list,LB_ADDSTRING,0,reinterpret_cast<LPARAM>(label.c_str()));
-            if (i>=0) SendMessageW(list,LB_SETITEMDATA,WPARAM(i),action);
-        };
-        for (auto& binding:bindings) if (binding.action!=CommandPalette)
-            add(binding.action,binding.title,wide(binding.key));
-        add(Preferences,L"图形设置      Ctrl+,",L"preferences settings");
-        add(OpenSettings,L"编辑 settings.toml",L"config");
-        add(Cmd,L"命令提示符",L"cmd");
-        add(PowerShell,L"Windows PowerShell",L"powershell");
-        add(Pwsh,L"PowerShell 7",L"pwsh");
-        add(Wsl,L"适用于 Linux 的 Windows 子系统",L"wsl");
-        add(Sftp,L"SFTP 连接",L"sftp");
-        add(ReopenTab,L"恢复关闭的标签      Ctrl+Alt+T",L"reopen tab");
-        add(OpenWorkspace,L"打开工作区      Ctrl+Alt+O",L"open workspace");
-        add(SaveWorkspace,L"另存工作区      Ctrl+Alt+W",L"save workspace");
-        add(SaveAll,L"保存全部窗口      Ctrl+Alt+S",L"save sessions");
-        add(RestoreAll,L"恢复已关闭窗口      Ctrl+Alt+R",L"restore windows");
-        add(PickPreview,L"打开文件预览",L"preview file");
-        add(CopyPicture,L"复制为图片",L"copy image");
-        add(CopyHistory,L"复制全部输出      Ctrl+Alt+A",L"copy history transcript");
-        add(SaveHistory,L"导出终端输出      Ctrl+Alt+E",L"export history log transcript");
-        add(PasteImage,L"粘贴图片路径",L"paste image");
-        add(PasteLine,L"粘贴为单行",L"paste line");
-        add(ToggleFullscreen,L"切换全屏      F11",L"fullscreen");
+            if (i>=0) SendMessageW(list,LB_SETITEMDATA,WPARAM(i),id);
+        }
         auto count=SendMessageW(list,LB_GETCOUNT,0,0);
         if (count>0) SendMessageW(list,LB_SETCURSEL,0,0);
+        if (prompt) SetDlgItemTextW(dlg,IDC_PICK_HINT,!query.empty() && !count?L"没有匹配结果":prompt);
         EnableWindow(GetDlgItem(dlg,IDOK),count>0);
         SendMessageW(list,WM_SETREDRAW,TRUE,0);
         InvalidateRect(list,nullptr,TRUE);
@@ -176,9 +158,29 @@ INT_PTR CALLBACK commandsProc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp) try {
         SetWindowLongPtrW(dlg,DWLP_USER,lp);
         auto form=reinterpret_cast<Palette*>(lp);
         auto edit=GetDlgItem(dlg,IDC_QUERY);
-        SendMessageW(edit,EM_SETLIMITTEXT,120,0);
+        if (form->title) {
+            SetWindowTextW(dlg,form->title);
+            SetDlgItemTextW(dlg,IDOK,L"定位");
+            SetDlgItemTextW(dlg,IDC_PICK_HINT,form->prompt);
+        }
+        ShowWindow(GetDlgItem(dlg,IDC_FIND_CASE),form->matchCase?SW_SHOW:SW_HIDE);
+        if (form->matchCase) {
+            RECT rect{};
+            auto hint=GetDlgItem(dlg,IDC_PICK_HINT);
+            auto check=GetDlgItem(dlg,IDC_FIND_CASE);
+            GetWindowRect(hint,&rect);
+            RECT box{};
+            GetWindowRect(check,&box);
+            SetWindowPos(hint,nullptr,0,0,box.left-rect.left,rect.bottom-rect.top,SWP_NOMOVE|SWP_NOZORDER);
+            CheckDlgButton(dlg,IDC_FIND_CASE,*form->matchCase);
+        }
+        SendMessageW(edit,EM_SETLIMITTEXT,form->title?256:120,0);
         form->original=reinterpret_cast<WNDPROC>(SetWindowLongPtrW(edit,GWLP_WNDPROC,reinterpret_cast<LONG_PTR>(queryProc)));
-        form->filter(dlg);
+        if (form->seed.empty()) form->filter(dlg);
+        else {
+            SetWindowTextW(edit,std::wstring(form->seed).c_str());
+            SendMessageW(edit,EM_SETSEL,0,-1);
+        }
         return TRUE;
     }
     auto form=reinterpret_cast<Palette*>(GetWindowLongPtrW(dlg,DWLP_USER));
@@ -187,11 +189,17 @@ INT_PTR CALLBACK commandsProc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp) try {
         SetWindowLongPtrW(GetDlgItem(dlg,IDC_QUERY),GWLP_WNDPROC,reinterpret_cast<LONG_PTR>(form->original));
     if (msg!=WM_COMMAND) return FALSE;
     auto id=LOWORD(wp);
-    if (id==IDC_QUERY && HIWORD(wp)==EN_CHANGE) { form->filter(dlg); return TRUE; }
+    if ((id==IDC_QUERY && HIWORD(wp)==EN_CHANGE) || (id==IDC_FIND_CASE && HIWORD(wp)==BN_CLICKED)) {
+        form->filter(dlg);
+        return TRUE;
+    }
     if (id==IDCANCEL) { EndDialog(dlg,0); return TRUE; }
     if (id==IDOK || (id==IDC_RESULTS && HIWORD(wp)==LBN_DBLCLK)) {
         auto i=SendDlgItemMessageW(dlg,IDC_RESULTS,LB_GETCURSEL,0,0);
-        if (i>=0) EndDialog(dlg,SendDlgItemMessageW(dlg,IDC_RESULTS,LB_GETITEMDATA,WPARAM(i),0));
+        if (i>=0) {
+            if (form->matchCase) *form->matchCase=IsDlgButtonChecked(dlg,IDC_FIND_CASE)==BST_CHECKED;
+            EndDialog(dlg,SendDlgItemMessageW(dlg,IDC_RESULTS,LB_GETITEMDATA,WPARAM(i),0));
+        }
         return TRUE;
     }
     return FALSE;
@@ -204,10 +212,45 @@ bool showPreferences(HWND parent,const Settings& current) {
     if (result==-1) throw std::runtime_error("无法打开设置窗口");
     return result==IDOK;
 }
-unsigned showCommands(HWND parent,const Shortcuts& keys) {
-    Palette form{keys};
+unsigned showPicker(HWND parent,const wchar_t* title,const wchar_t* prompt,const PickerFilter& choices,
+                    std::wstring_view seed,bool* matchCase) {
+    Palette form{choices,title,prompt,seed,matchCase};
     auto result=DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_COMMANDS),parent,commandsProc,
                                 reinterpret_cast<LPARAM>(&form));
-    if (result==-1) throw std::runtime_error("无法打开命令面板");
+    if (result==-1) throw std::runtime_error("无法打开筛选窗口");
     return unsigned(result);
+}
+unsigned showCommands(HWND parent,const Shortcuts& keys) {
+    return showPicker(parent,nullptr,nullptr,[&](std::wstring_view query,bool) {
+        PickerRows rows;
+        auto add=[&](unsigned action,const wchar_t* title,const std::wstring& alias) {
+            auto label=std::wstring(title)+keys.label(action,L"      ");
+            auto text=label+L" "+alias;
+            if (!query.empty() && FindNLSStringEx(LOCALE_NAME_INVARIANT,FIND_FROMSTART|NORM_IGNORECASE,
+                text.c_str(),int(text.size()),query.data(),int(query.size()),nullptr,nullptr,nullptr,0)<0) return;
+            rows.emplace_back(action,std::move(label));
+        };
+        for (auto& binding:bindings) if (binding.action!=CommandPalette)
+            add(binding.action,binding.title,wide(binding.key));
+        add(Preferences,L"图形设置      Ctrl+,",L"preferences settings");
+        add(OpenSettings,L"编辑 settings.toml",L"config");
+        add(Cmd,L"命令提示符",L"cmd");
+        add(PowerShell,L"Windows PowerShell",L"powershell");
+        add(Pwsh,L"PowerShell 7",L"pwsh");
+        add(Wsl,L"适用于 Linux 的 Windows 子系统",L"wsl");
+        add(Sftp,L"SFTP 连接",L"sftp");
+        add(ReopenTab,L"恢复关闭的标签      Ctrl+Alt+T",L"reopen tab");
+        add(OpenWorkspace,L"打开工作区      Ctrl+Alt+O",L"open workspace");
+        add(SaveWorkspace,L"另存工作区      Ctrl+Alt+W",L"save workspace");
+        add(SaveAll,L"保存全部窗口      Ctrl+Alt+S",L"save sessions");
+        add(RestoreAll,L"恢复已关闭窗口      Ctrl+Alt+R",L"restore windows");
+        add(PickPreview,L"打开文件预览",L"preview file");
+        add(CopyPicture,L"复制为图片",L"copy image");
+        add(CopyHistory,L"复制全部输出      Ctrl+Alt+A",L"copy history transcript");
+        add(SaveHistory,L"导出终端输出      Ctrl+Alt+E",L"export history log transcript");
+        add(PasteImage,L"粘贴图片路径",L"paste image");
+        add(PasteLine,L"粘贴为单行",L"paste line");
+        add(ToggleFullscreen,L"切换全屏      F11",L"fullscreen");
+        return rows;
+    });
 }

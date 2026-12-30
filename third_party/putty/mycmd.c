@@ -52,16 +52,16 @@ void list_directory_from_sftp_print(struct fxp_name *name)
     CLIENT(list_directory_from_sftp_print)(name);
 }
 
-int mycmd_putty(enum MyCmdTool tool, wchar_t *command)
+void mycmd_configure(enum MyCmdTool tool)
 {
     selected = tool;
-    mycmd_tool_command = command;
+
     share_can_be_upstream = (tool == MYCMD_PLINK);
     if (tool == MYCMD_PLINK) {
         tool_name = "plink";
         cmdline_tooltype = TOOLTYPE_HOST_ARG | TOOLTYPE_HOST_ARG_CAN_BE_SESSION |
             TOOLTYPE_HOST_ARG_PROTOCOL_PREFIX | TOOLTYPE_HOST_ARG_FROM_LAUNCHABLE_LOAD;
-        return mycmd_plink();
+        return;
     }
 
     tool_name = (tool == MYCMD_PSCP ? "pscp" : "psftp");
@@ -69,5 +69,13 @@ int mycmd_putty(enum MyCmdTool tool, wchar_t *command)
     mycmd_select_file_backends();
     settings_set_default_protocol(PROT_SSH);
     settings_set_default_port(22);
-    return mycmd_file_transfer();
 }
+
+#ifdef _WIN32
+int mycmd_putty(enum MyCmdTool tool, wchar_t *command)
+{
+    mycmd_tool_command = command;
+    mycmd_configure(tool);
+    return tool == MYCMD_PLINK ? mycmd_plink() : mycmd_file_transfer();
+}
+#endif

@@ -8,6 +8,11 @@ implemented 表示实现已入库，验收结果以对应提交的 Windows CI �
 
 ## Current Capabilities
 
+### 主题图库和图片剪贴板 · in progress
+- 目标：25 套可预览配色，保留 ANSI 索引，支持当前窗格或选区复制为图片、剪贴板图片粘贴路径和 Unicode 文本。
+- 实现：src/themes.cpp、src/clipboard.cpp、src/main.cpp、tests/gui_tests.cpp。
+- 风险：深浅主题对比度、透明图片、远程会话与本地路径的区别。
+
 ### 会话与输入 · implemented
 - 目标与结果：支持本地 shell、独立标签和可嵌套的水平或垂直分屏，中文输入、拖选及可见屏幕复制、粘贴确认。
 - 实现：src/main.cpp、src/session.cpp、src/keys.cpp。每个窗格独立使用 ConPTY，读写和关闭操作在后台执行。
@@ -54,3 +59,4 @@ Windows x64 构建及核心、GUI 集成测试在 GitHub Actions 执行。通过
 - 2026-12-30 将 PuTTY 与 toml++ 源码纳入仓库，三个远程工具合并到单一 EXE。增加空目录启动、内置命令、许可、重命名后远程连接以及运行目录检查。
 - 2026-12-30 将 PSCP 和 PSFTP 的私有应答处理限定在各自源文件，扩展目录列表与强制 SCP 协议的二进制往返检查。
 - 2026-12-30 为文件传输恢复上游独立的 SSH 协议列表与默认端口。内置命令退出时还原控制台输入模式和代码页，增加配置模板创建与保留已有配置的测试。
+- 2026-12-30 为 Windows 单文件终端及 Linux musl 远程命令行附件加入原版、UPX 版、哈希校验和带标签的发布流程。

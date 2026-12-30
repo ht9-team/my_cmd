@@ -1,7 +1,8 @@
-name: Windows
+name: Build and release
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 permissions:
@@ -10,7 +11,7 @@ concurrency:
   group: windows-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  build:
+  windows:
     runs-on: windows-2022
     timeout-minutes: 18
     steps:
@@ -65,3 +66,80 @@ jobs:
           name: my_cmd-windows-x64
           path: portable/my_cmd.exe
           if-no-files-found: error
+      - name: Pack Windows x64 and test the compressed image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python tests/pack.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .\build\Release\gui_tests.exe (Resolve-Path .\dist\my_cmd-upx.exe).Path --package
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tests/loopback.py dist/my_cmd-upx.exe
+      - uses: actions/upload-artifact@v6
+        with:
+          name: release-windows
+          path: dist/
+          if-no-files-found: error
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Build the static SSH and file transfer CLI with musl
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y musl-tools ninja-build
+          cmake -S third_party/putty -B build -G Ninja -DCMAKE_C_COMPILER=musl-gcc -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel 4 --target putty_cli
+          file build/my_cmd
+          if readelf -l build/my_cmd | grep -q INTERP || readelf -d build/my_cmd | grep -q NEEDED; then
+            echo "Expected a static ELF executable"
+            exit 1
+          fi
+      - name: Pack Linux x64
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python tests/pack.py
+      - name: Test both Linux binaries on loopback
+        run: |
+          python -m pip install --disable-pip-version-check asyncssh==2.25.0
+          for exe in dist/my_cmd-linux-x64-musl*; do
+            "$exe" --help
+            python tests/loopback.py "$exe"
+          done
+      - uses: actions/upload-artifact@v6
+        with:
+          name: release-linux
+          path: dist/
+          if-no-files-found: error
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, linux]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
+      - name: Verify tag, prepare checksums and publish tested files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(sed -nE 's/^project\(my_cmd VERSION ([0-9.]+) .*/v\1/p' CMakeLists.txt)
+          test "$TAG" = "$version"
+          test -s "docs/releases/$TAG.md"
+          (cd dist && sha256sum my_cmd.exe my_cmd-upx.exe my_cmd-linux-x64-musl my_cmd-linux-x64-musl-upx > SHA256SUMS && sha256sum -c SHA256SUMS)
+          gh release create "$TAG" --verify-tag --title "My Cmd $TAG" --notes-file "docs/releases/$TAG.md" dist/*

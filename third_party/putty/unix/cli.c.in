@@ -1,0 +1,37 @@
+/* Linux companion for the same three statically linked PuTTY clients. */
+#include <stdio.h>
+#include <string.h>
+#include "mycmd.h"
+
+int mycmd_unix_plink(int argc, char **argv);
+int mycmd_unix_file_transfer(int argc, char **argv);
+
+int main(int argc, char **argv)
+{
+    enum MyCmdTool tool;
+    if (argc < 2 || !strcmp(argv[1], "--help")) {
+        puts("My Cmd / Linux CLI\n"
+             "  my_cmd --ssh [options] user@host\n"
+             "  my_cmd --sftp [options] user@host\n"
+             "  my_cmd --pscp [options] source destination\n"
+             "  my_cmd --licenses");
+        return 0;
+    }
+    if (!strcmp(argv[1], "--licenses")) {
+        puts("@putty_license@");
+        return 0;
+    }
+    if (!strcmp(argv[1], "--plink") || !strcmp(argv[1], "--ssh"))
+        tool = MYCMD_PLINK;
+    else if (!strcmp(argv[1], "--psftp") || !strcmp(argv[1], "--sftp"))
+        tool = MYCMD_PSFTP;
+    else if (!strcmp(argv[1], "--pscp"))
+        tool = MYCMD_PSCP;
+    else {
+        fputs("Unknown client. See my_cmd --help\n", stderr);
+        return 2;
+    }
+    mycmd_configure(tool);
+    return tool == MYCMD_PLINK ? mycmd_unix_plink(argc-1, argv+1)
+                               : mycmd_unix_file_transfer(argc-1, argv+1);
+}

@@ -16,3 +16,5 @@
 - mycmd.c 和 mycmd.h 提供单次调用入口，分派 Plink、PSCP、PSFTP 的参数类型和文件传输回调。三个前端共用一个 SSH 引擎。每个会话启动同一 EXE 的新进程，以隔离上游全局状态和 exit 调用。
 - windows/utils/cmdline_arg.c 从工具选项开始解析宽字符参数。windows/plink.c 和 windows/handle-io.c 在终端内适配 UTF-8、VT 输入与 PTY 尺寸更新。
 - 登录、主机密钥验证和协议实现沿用上游。请保留两个许可证资源及入口 `--licenses`。
+
+Linux 命令行附件从同一份 PuTTY 0.85 归档补入 unix、charset 及配套的 CMake 文件。Unix 入口共用客户端分派和协议实现，不依赖 GTK 或动态 GSSAPI。UPX 是打包工具，CI 核验工具归档后用于生成可选压缩版，未作为产品依赖纳入仓库。

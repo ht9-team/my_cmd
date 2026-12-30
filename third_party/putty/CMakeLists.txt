@@ -1,7 +1,12 @@
-# Windows client subset of PuTTY 0.85. Keep its platform checks and assertion
+cmake_minimum_required(VERSION 3.24)
+# Client subset of PuTTY 0.85. Keep its platform checks and assertion
 # flags scoped to C targets. The application owns the Win32 resource and entry.
 project(putty LANGUAGES C)
 set(CMAKE_C_STANDARD 99)
+if(UNIX)
+  set(PUTTY_GTK_VERSION NONE CACHE STRING "")
+  set(PUTTY_GSSAPI OFF CACHE STRING "")
+endif()
 include(cmake/setup.cmake)
 add_compile_definitions(HAVE_CMAKE_H)
 
@@ -56,7 +61,7 @@ add_library(otherbackends STATIC
   $<TARGET_OBJECTS:logging>)
 add_subdirectory(otherbackends)
 
-add_subdirectory(windows)
+add_subdirectory(${platform})
 configure_file(cmake/cmake.h.in ${GENERATED_SOURCES_DIR}/cmake.h)
 
 # Plink and the transfer front ends run in separate invocations of the same
@@ -69,8 +74,21 @@ foreach(client pscp psftp)
   endforeach()
 endforeach()
 
-add_library(putty_cli STATIC mycmd.c windows/plink.c pscp.c psftp.c
-  stubs/no-lineedit.c windows/no-jump-list.c)
+set(clients mycmd.c ${platform}/plink.c pscp.c psftp.c stubs/no-lineedit.c)
+set(client_libs sftpclient eventloop noterminal console sshclient otherbackends
+                settings network crypto utils)
+if(WIN32)
+  add_library(putty_cli STATIC ${clients} windows/no-jump-list.c)
+  target_link_libraries(putty_cli PRIVATE ${client_libs} ${platform_libraries})
+else()
+  add_subdirectory(charset)
+  file(READ LICENCE putty_license)
+  string(REPLACE "\n" "\\n" putty_license "${putty_license}")
+  string(REPLACE [=["]=] [=[\"]=] putty_license "${putty_license}")
+  configure_file(unix/cli.c.in cli.c @ONLY)
+  add_executable(putty_cli ${clients} ${CMAKE_CURRENT_BINARY_DIR}/cli.c unix/unicode.c unix/no-gtk.c)
+  set_target_properties(putty_cli PROPERTIES OUTPUT_NAME my_cmd)
+  target_link_options(putty_cli PRIVATE -static -s)
+  target_link_libraries(putty_cli PRIVATE -Wl,--start-group ${client_libs} charset -Wl,--end-group)
+endif()
 be_list(putty_cli MyCmd SSH SERIAL OTHERBACKENDS)
-target_link_libraries(putty_cli PRIVATE sftpclient eventloop noterminal console
-  sshclient otherbackends settings network crypto utils ${platform_libraries})

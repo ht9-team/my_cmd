@@ -1,5 +1,6 @@
 """CI-only SSH interoperability fixture. No system shell, external hosts or persistent keys."""
 import asyncio
+import sys
 from pathlib import Path
 import shutil
 import traceback
@@ -85,16 +86,16 @@ async def check(root):
         pkg = root / "My Cmd"
         pkg.mkdir()
         exe = pkg / "renamed terminal.exe"
-        shutil.copy2("portable/my_cmd.exe", exe)
+        shutil.copy2(sys.argv[1] if len(sys.argv)>1 else "portable/my_cmd.exe", exe)
         for tool in ("plink", "pscp", "psftp"):
             output = await run(exe, "--" + tool, "-V")
             if (tool + ": Release 0.85").encode() not in output:
                 raise RuntimeError("Unexpected embedded client version")
         notices = (await run(exe, "--licenses")).replace(b"\r", b"")
-        for path in ("putty/LICENCE", "tomlplusplus/LICENSE"):
+        for path in (["putty/LICENCE", "tomlplusplus/LICENSE"] if sys.platform == "win32" else ["putty/LICENCE"]):
             if (Path("third_party")/path).read_bytes().replace(b"\r", b"") not in notices:
                 raise RuntimeError("Missing upstream license " + path)
-        print("Both embedded licenses OK", flush=True)
+        print("Embedded licenses OK", flush=True)
         if list(pkg.iterdir()) != [exe]:
             raise RuntimeError("Unexpected files before adding the optional profile")
         with (pkg / "settings.toml").open("a", encoding="utf-8") as config:
@@ -122,7 +123,8 @@ async def check(root):
         if (store/"scp.bin").read_bytes() != payload:
             raise RuntimeError("SCP payload mismatch")
         print("Forced SCP protocol upload OK", flush=True)
-        await run(Path("build/Release/gui_tests.exe").resolve(), exe, "--remote")
+        if sys.platform == "win32":
+            await run(Path("build/Release/gui_tests.exe").resolve(), exe, "--remote")
         if set(pkg.iterdir()) != {exe, pkg/"settings.toml"}:
             raise RuntimeError("Unexpected runtime files in the application directory")
         print("Renamed standalone executable and optional profile OK", flush=True)

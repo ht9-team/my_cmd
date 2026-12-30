@@ -2,13 +2,13 @@
 
 [![Windows](https://github.com/ht9-team/my_cmd/actions/workflows/windows.yml/badge.svg)](https://github.com/ht9-team/my_cmd/actions/workflows/windows.yml)
 
-基于 C++20、Win32 和 ConPTY 的 Windows 单文件终端。使用 Direct2D / DirectWrite 绘制窗口内容，支持本地和 SSH 会话、可拖动分屏、中文输入、历史搜索、ANSI 颜色及文件传输。
+基于 C++20、Win32 和 ConPTY 的 Windows 单文件终端。使用 Direct2D / DirectWrite 绘制窗口内容，支持本地和 SSH 会话、可拖动分屏、中文输入、历史搜索、ANSI 颜色、文件传输、文件预览及多窗口恢复。
 
 ![Windows CI 窗口中的分屏、搜索匹配和状态栏](docs/search.png)
 
 ## 下载和启动
 
-从 [GitHub Releases](https://github.com/ht9-team/my_cmd/releases/latest) 下载 [my_cmd.exe](https://github.com/ht9-team/my_cmd/releases/latest/download/my_cmd.exe)，双击即可进入命令提示符。Windows x64 原版和 `my_cmd-upx.exe` 压缩版均为单文件。升级时可以保留已有的 `settings.toml`，0.2 的 `tools` 目录不再需要。目标平台为 Windows 10 1809 或更高版本的 x64 系统。程序未签名，可用 `Get-FileHash .\my_cmd.exe` 核对发布页中的 `SHA256SUMS`。
+从 [GitHub Releases](https://github.com/ht9-team/my_cmd/releases/latest) 下载 [my_cmd.exe](https://github.com/ht9-team/my_cmd/releases/latest/download/my_cmd.exe)，双击启动，首次使用默认进入命令提示符。Windows x64 原版和 `my_cmd-upx.exe` 压缩版均为单文件。升级时可以保留已有的 `settings.toml`，0.2 的 `tools` 目录不再需要。目标平台为 Windows 10 1809 或更高版本的 x64 系统。程序未签名，可用 `Get-FileHash .\my_cmd.exe` 核对发布页中的 `SHA256SUMS`。
 
 使用标题栏下方的加号打开新标签，点击下拉按钮或右击标签栏可选择 Windows PowerShell、PowerShell 7 或 WSL。后两者需要系统已安装相应程序。也可从现有终端指定首个会话，后续新建的会话仍使用配置中的默认命令。
 
@@ -20,6 +20,61 @@
 ```
 
 关闭窗格会结束关联会话及其作业中的子进程，请先保存工作。有多个会话时关闭整个窗口需要确认。命令以状态 0 退出后窗格自动关闭，非零退出码保留在屏幕上，可按 Enter 关闭。
+
+## 文件浏览与图片渲染
+
+按 **Ctrl+Shift+B** 或点击工具栏的文件夹图标，从当前本地窗格的工作目录开始浏览。单击文件即可预览，双击或按 Enter 进入文件夹，Backspace 返回上一级。按 **Ctrl+O** 选择文件，也可以把文件或文件夹拖到窗口中。**Ctrl+Enter** 在当前浏览目录新建终端标签，Esc 回到原会话。
+
+![GitHub 风格的 Markdown 预览](docs/markdown.png)
+
+| 内容 | 使用方式 |
+| --- | --- |
+| Markdown | 按 F4 切换排版与[源码](docs/source.png)。支持标题、列表、粗体、斜体、删除线、引用、代码块、表格、任务列表和链接样式。 |
+| [图片](docs/image.png) | 支持 PNG、JPEG、BMP、GIF、TIFF、ICO 等 Windows WIC 可解码的文件。滚轮或加减键缩放，拖动平移，双击或按 0 复位。动图或多页文件取首帧。WebP 取决于系统解码器。 |
+| [文本和源码](docs/text.png) | 显示行号并自动折行。支持 TXT、日志、配置和源代码，识别 UTF-8、带 BOM 的 UTF-16、GB18030 和系统代码页。 |
+| 复制 | Ctrl+C 复制原文或完整图片，Ctrl+Shift+C 复制选中项路径。按 F5 重新加载。 |
+
+Markdown 使用 MD4C 的 GitHub 方言。独立成段的[本地插图](docs/embedded.png)可在文档中显示，仅加载本机固定磁盘上文档所在目录及其子目录中的相对路径。不会执行 HTML、打开链接或下载外部资源。文档内最多显示 16 幅插图，合计最多 16,777,216 像素。
+
+目录列表最多显示 20,000 项。单个文本文件限 1 MiB，纯文本最多显示前 30,000 行。单张图片文件限 128 MiB，宽高各不超过 16,384 像素，总像素数不超过 33,554,432。文件浏览器读取本机文件，不会列出 SSH 服务器上的文件。终端字符网格不解析图片协议。
+
+```powershell
+.\my_cmd.exe --view "D:\Projects\README.md"
+.\my_cmd.exe --view "D:\Photos\photo.jpg"
+.\my_cmd.exe --here "D:\Projects"
+```
+
+在默认 CMD 中还可以输入 `view README.md` 或 `view "D:\Photos\photo.jpg"`，在单独窗口查看文件。
+
+## 保存和恢复多个窗口
+
+默认每个窗口每 4 秒检查一次自身状态，在关闭整个窗口或收到 Windows 关机通知时再次保存。每个进程单独记录标签顺序、分屏方向和比例、活动标签和窗格、窗口位置及各窗格工作目录。重启电脑后，**第一次无参数打开 My Cmd** 会自动恢复这些窗口。已有 My Cmd 运行时，再次启动会打开新窗口。
+
+| 操作 | 结果 |
+| --- | --- |
+| Ctrl+Alt+S | 立即保存所有可响应的 My Cmd 窗口 |
+| Ctrl+Alt+R | 打开尚未运行的已保存窗口，不重复打开正在使用的窗口 |
+| 关闭整个窗口 | 保留窗口记录，下次可以恢复 |
+| 关闭单个标签或输入 exit | 移除对应会话。关闭最后一个标签会删除该窗口的记录 |
+| `my_cmd.exe --new` | 从新窗口开始，跳过本次自动恢复 |
+| `my_cmd.exe --restore` | 主动恢复已保存的窗口 |
+
+每个窗口的记录位于 `%LOCALAPPDATA%\MyCmd\Sessions`，其中含有本地目录名。要关闭默认自动保存与恢复，在 `settings.toml` 中设置 `restore_sessions = false` 后重新启动。要清空记录，请先关闭所有 My Cmd，再删除该目录中的窗口 TOML 文件。系统注册与会话记录分别管理。
+
+恢复会重新启动 shell，不恢复进程内存、正在运行的命令、终端输出、密码或未保存的编辑。CMD 和内置 PowerShell 启动项会跟踪本地目录。PowerShell 在提示符出现时同步文件系统位置，WSL 仅记录启动时的 Windows 目录。无法识别的程序和远程会话回退到本地 CMD，需手动重连。目录不存在时回退到可用目录。单份记录读取上限为 128 个标签、256 个窗格，单次最多额外启动 32 个窗口。
+
+## 注册和取消 Windows 集成
+
+将 EXE 放在固定位置，打开 **更多操作 → 会话与系统集成**，选择“注册右键菜单和运行命令”。也可运行以下命令，按需选择其中一条。
+
+```powershell
+.\my_cmd.exe --register
+.\my_cmd.exe --unregister
+```
+
+注册后可以在资源管理器的文件夹、目录空白处和驱动器上选择“在此处打开 My Cmd”，在常见图片、TXT、日志和 Markdown 文件上选择“使用 My Cmd 预览”，也可以按 Win+R 输入 `my_cmd.exe`。Windows 11 上部分菜单位于“显示更多选项”。
+
+注册只写入当前用户的 `HKCU\Software\Classes` 和 `App Paths`，无需管理员权限，不修改默认文件关联、PATH 或开机启动项。移动 EXE 后可重新注册。选择“取消系统注册”将移除带有 My Cmd 归属标记的注册项。
 
 ## 25 套配色
 
@@ -75,9 +130,9 @@
 
 ## 构建与验证
 
-[GitHub Actions](.github/workflows/windows.yml) 在 Windows Server 2022 上使用 MSVC 和 CMake 构建 x64 Release。推送 main、提交 PR、推送版本标签或手动触发均可启动。终端和 GUI 使用 C++20。toml++ 3.4.0 和 PuTTY 0.85 客户端源码已纳入 [third_party](third_party/README.md)，检出后构建应用无需联网下载依赖。PuTTY 使用上游 C 代码，三个工具共用 SSH 引擎。静态链接两套依赖和 MSVC 运行库，保留对 Windows 系统 DLL 的调用。
+[GitHub Actions](.github/workflows/windows.yml) 在 Windows Server 2022 上使用 MSVC 和 CMake 构建 x64 Release。推送 main、提交 PR、推送版本标签或手动触发均可启动。终端和 GUI 使用 C++20。MD4C 0.5.2、toml++ 3.4.0 和 PuTTY 0.85 客户端源码已纳入 [third_party](third_party/README.md)，检出后构建应用无需联网下载依赖。PuTTY 使用上游 C 代码，三个工具共用 SSH 引擎。静态链接这三套依赖和 MSVC 运行库，保留对 Windows 系统 DLL 的调用。
 
-CI 执行终端核心测试，启动真实 Win32 窗口和 ConPTY 测试标签、分屏、搜索、中文输入输出与剪贴板，并上传窗口截图到 `win32-previews`。打包检查只允许一个 EXE 和预期的系统 DLL。随后在单独目录中重命名程序，检查内置客户端和许可证，并通过 127.0.0.1 临时服务验证主机指纹、交互式 SSH、PTY 尺寸、SFTP 连接对话框以及文件往返一致性。测试阶段会下载 AsyncSSH，Python 和 AsyncSSH 均不参与产品构建和运行。
+CI 验证双进程与分屏恢复、工作目录、注册和取消注册、Markdown 与图片预览，并执行终端核心测试。随后启动真实 Win32 窗口和 ConPTY 测试标签、分屏、搜索、中文输入输出与剪贴板，并上传窗口截图到 `win32-previews`。打包检查只允许一个 EXE 和预期的系统 DLL。随后在单独目录中重命名程序，检查内置客户端和许可证，并通过 127.0.0.1 临时服务验证主机指纹、交互式 SSH、PTY 尺寸、SFTP 连接对话框以及文件往返一致性。测试阶段会下载 AsyncSSH，Python 和 AsyncSSH 均不参与产品构建和运行。
 
 版本标签触发双平台构建及回环测试。通过后发布原版、UPX 版和 SHA-256 清单。Linux x64 附件通过 musl-gcc 静态编译同一份 PuTTY 客户端代码，只提供命令行远程工具。可以执行以下命令。
 
@@ -121,7 +176,7 @@ start "" /b /wait ".\my_cmd.exe" --psftp -P 2222 dev@example.org
 start "" /b /wait ".\my_cmd.exe" --licenses
 ```
 
-每个远程会话都在独立进程中运行同一个 EXE，系统的 cmd.exe 负责提供控制台。程序无需释放临时工具文件。配置模板及两个依赖的许可都在 EXE 的资源中，`--licenses` 可输出完整许可。
+每个远程会话都在独立进程中运行同一个 EXE，系统的 cmd.exe 负责提供控制台。程序无需释放临时工具文件。配置模板及三个依赖的许可都在 EXE 的资源中，`--licenses` 可输出完整许可。
 
 ## 交互设计参考
 

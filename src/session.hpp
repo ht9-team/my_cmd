@@ -24,4 +24,5 @@ public:
 private:
     struct Impl;
     std::shared_ptr<Impl> io;
+    PTP_WAIT processWait=nullptr;
 };

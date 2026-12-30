@@ -184,6 +184,13 @@ void Renderer::paint(const Screen& screen, Rect area, const Settings& settings,
             }
             if (exporting && selection && !highlight) continue;
             Rect span{area.x+gutter+cell*start,area.y+gutter+line*y,cell*(x-start),line};
+            // A half-block is two solid pixels. Avoid font fallback and seams
+            // when rendering ANSI thumbnails at fractional DPI settings.
+            if (run==L"▀" && !highlight && !st.strike && !st.underline && !st.faint) {
+                fill(span,bg);
+                fill({span.x,span.y,span.w,std::ceil(span.h/2)},fg);
+                continue;
+            }
             if (bg != settings.background) fill(span,bg);
             if (highlight && !exporting) fill(span,settings.accent,0.32f);
             if (run.find_first_not_of(L' ')!=std::wstring::npos)

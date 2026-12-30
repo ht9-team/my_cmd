@@ -180,16 +180,23 @@ Session::Session(HWND window, UINT_PTR id, const std::wstring& command, int colu
     try {
         std::thread([state=io]{state->pump();}).detach();
         std::thread([state=io]{state->drain();}).detach();
-        std::thread([state=io]{
-            WaitForSingleObject(state->process.h,INFINITE);
-            state->stop(false);
-        }).detach();
+        processWait=CreateThreadpoolWait([](PTP_CALLBACK_INSTANCE,void* state,PTP_WAIT,TP_WAIT_RESULT) {
+            static_cast<Impl*>(state)->stop(false);
+        },io.get(),nullptr);
+        checked(processWait!=nullptr,"CreateThreadpoolWait");
+        SetThreadpoolWait(processWait,io->process.h,nullptr);
     } catch (...) {
         io->stop(true);
         throw;
     }
 }
-Session::~Session() { io->stop(true); }
+Session::~Session() {
+    // Stop further callbacks before releasing the shared owner of their context.
+    SetThreadpoolWait(processWait,nullptr,nullptr);
+    WaitForThreadpoolWaitCallbacks(processWait,TRUE);
+    CloseThreadpoolWait(processWait);
+    io->stop(true);
+}
 void Session::send(std::string bytes) {
     if (bytes.empty()) return;
     std::lock_guard lock(io->mutex);

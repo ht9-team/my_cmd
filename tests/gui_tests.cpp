@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <tlhelp32.h>
 #include "actions.hpp"
 #include "dialogs.h"
 #include <vector>
@@ -745,14 +746,61 @@ static void checkViewer(const wchar_t* exe) {
     app.type(L"echo here>browse-here.txt");
     app.wait([&]{return fs::exists(dir/L"browse-here.txt");},"Preview folder became actual shell directory");
     app.send(WM_COMMAND,CloseTab);
+    app.type(L"cls");
+    app.type(L"imgcat \"docs\\themes.png\"");
+    app.type(L"title THUMB_OK");
+    app.wait([&]{
+        if (app.caption().find(L"THUMB_OK")==std::wstring::npos) return false;
+        app.send(WM_COMMAND,SelectScreen);
+        app.send(WM_COMMAND,Copy);
+        return checkClipboard(app.window,L"▀▀▀");
+    },"CMD imgcat real ConPTY true-color output");
+    app.send(WM_CHAR,' ');
+    Sleep(120);
+    capture(app.window,"inline.bmp");
     std::cout<<"Markdown, source view, TXT and WIC bitmap preview OK\n";
 }
 
+static unsigned threadsOf(DWORD pid) {
+    auto snapshot=CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD,0);
+    if (snapshot==INVALID_HANDLE_VALUE) throw std::runtime_error("Cannot count threads");
+    THREADENTRY32 entry{sizeof(entry)};
+    unsigned count=0;
+    if (Thread32First(snapshot,&entry)) do {
+        if (entry.th32OwnerProcessID==pid) ++count;
+    } while (Thread32Next(snapshot,&entry));
+    CloseHandle(snapshot);
+    return count;
+}
+static void stress(const wchar_t* exe) {
+    App app;
+    app.launch(exe,L"--new");
+    Sleep(250);
+    auto base=threadsOf(app.pi.dwProcessId);
+    auto start=GetTickCount64();
+    for (int i=0;i<12;++i) app.send(WM_COMMAND,NewTab);
+    app.type(L"for /L %i in (1,1,2500) do @echo live-output-%i");
+    app.type(L"title BULK_DONE");
+    app.wait([&]{return app.caption().find(L"BULK_DONE")!=std::wstring::npos;},"13 tabs with live output");
+    auto peak=threadsOf(app.pi.dwProcessId);
+    if (!base || peak<base+16) throw std::runtime_error("Expected active session workers");
+    auto elapsed=GetTickCount64()-start;
+    for (int i=0;i<12;++i) app.send(WM_COMMAND,CloseTab);
+    app.wait([&]{return threadsOf(app.pi.dwProcessId)<=base+8;},"Tab workers released");
+    std::cout<<"GUI stress: threads_1="<<base<<" threads_13="<<peak<<" threads_after="<<threadsOf(app.pi.dwProcessId)
+             <<" 12_tabs_and_2500_lines_ms="<<elapsed<<std::endl;
+    app.type(L"title RESPONSIVE");
+    app.wait([&]{return app.caption().find(L"RESPONSIVE")!=std::wstring::npos;},"Original shell remains interactive");
+}
 int wmain(int argc,wchar_t** argv) {
     if (argc==3 && std::wstring(argv[1])==L"--probe") return probe(argv[2]);
     if (argc!=2 && argc!=3) return 2;
     App app;
     try {
+        if (argc==3 && std::wstring(argv[2])==L"--stress") {
+            stress(argv[1]);
+            return 0;
+        }
         if (argc==3 && std::wstring(argv[2])==L"--viewer") {
             checkViewer(argv[1]);
             return 0;

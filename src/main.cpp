@@ -118,6 +118,11 @@ struct Node {
     bool stacked = false;
     float ratio=0.5f;
     Rect bounds,divider;
+    Pane* findPane(UINT_PTR key) const {
+        if (pane) return pane->id==key?pane.get():nullptr;
+        if (auto match=first->findPane(key)) return match;
+        return second->findPane(key);
+    }
     Node* barAt(float x,float y) {
         if (pane || !bounds.contains(x,y)) return nullptr;
         if (divider.contains(x,y)) return this;
@@ -230,6 +235,8 @@ class Window {
     WINDOWPLACEMENT placement{sizeof(placement)};
     std::vector<Match> hits;
     int hitIndex=-1;
+    bool searchOutdated=true,searchScheduled=false;
+    std::wstring lastQuery;
     std::wstring feedback;
     unsigned clickCount=0;
     DWORD lastClick=0;
@@ -278,8 +285,14 @@ class Window {
         auto& screen=p.screen;
         std::wstring query(GetWindowTextLengthW(searchEdit)+1,L'\0');
         query.resize(GetWindowTextW(searchEdit,query.data(),int(query.size())));
-        bool fresh=hitIndex<0;
-        hits=screen.find(query,caseMatch);
+        KillTimer(hwnd,2);
+        searchScheduled=false;
+        bool fresh=hitIndex<0 || query!=lastQuery;
+        if (!direction || searchOutdated || query!=lastQuery) {
+            hits=screen.find(query,caseMatch);
+            lastQuery=std::move(query);
+            searchOutdated=false;
+        }
         int count=int(hits.size());
         if (!count) { hitIndex=-1; p.selection.reset(); }
         else {
@@ -305,11 +318,12 @@ class Window {
             ShowWindow(searchEdit,SW_SHOW);
             SetFocus(searchEdit);
             SendMessageW(searchEdit,EM_SETSEL,0,-1);
-            runSearch();
         } else {
             KillTimer(hwnd,2);
             ShowWindow(searchEdit,SW_HIDE);
             SetFocus(hwnd);
+            searchOutdated=true;
+            searchScheduled=false;
             hits.clear();
             hitIndex=-1;
             layout();
@@ -720,8 +734,7 @@ class Window {
     }
     void output(UINT_PTR id) {
         for (size_t i=0;i<tabs.size();++i) {
-            for (auto* pane:tabs[i].panes()) {
-                if (pane->id!=id || !pane->session) continue;
+            if (auto pane=tabs[i].root->findPane(id);pane && pane->session) {
                 auto data=pane->session->read();
                 auto& screen=pane->screen;
                 auto old=screen.title;
@@ -741,7 +754,10 @@ class Window {
                     tabs[i].unread=true;
                     redraw();
                 }
-                if (finding && pane==&active()) SetTimer(hwnd,2,180,nullptr);
+                if (finding && pane==&active()) {
+                    searchOutdated=true;
+                    if (!searchScheduled) searchScheduled=SetTimer(hwnd,2,180,nullptr)!=0;
+                }
                 if (screen.title!=old) { caption(); redraw(); }
                 if (i==current && !browser.open) redraw();
                 return;
@@ -1386,7 +1402,7 @@ class Window {
             switch (msg) {
             case WM_COMMAND:
                 if (lp && reinterpret_cast<HWND>(lp)==searchEdit) {
-                    if (HIWORD(wp)==EN_CHANGE && finding) SetTimer(hwnd,2,80,nullptr);
+                    if (HIWORD(wp)==EN_CHANGE && finding) searchScheduled=SetTimer(hwnd,2,80,nullptr)!=0;
                 } else action(LOWORD(wp));
                 return 0;
             case WM_CHAR: case WM_SYSCHAR: if (!gallery.open && !browser.open) character(wchar_t(wp),msg==WM_SYSCHAR); return 0;

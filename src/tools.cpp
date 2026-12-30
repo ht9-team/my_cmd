@@ -1,4 +1,6 @@
 #include "tools.hpp"
+#include "thumbnail.hpp"
+#include <objbase.h>
 #include "dialogs.h"
 #include "resources.hpp"
 #include <putty/mycmd.h>
@@ -43,7 +45,7 @@ void preserveConsole() {
 int installAliases() {
     // Aliases are private to this ConPTY. START /WAIT makes cmd wait for the
     // GUI-subsystem image, including when the caller needs its exit status.
-    for (auto name : {L"plink",L"pscp",L"psftp"}) {
+    for (auto name : {L"plink",L"pscp",L"psftp",L"imgcat"}) {
         std::wstring alias=name, shell=L"cmd.exe";
         std::wstring target=L"start \"\" /b /wait \"%MY_CMD_EXE%\" --"+alias+L" $*";
         if (!AddConsoleAliasW(alias.data(),target.data(),shell.data())) return 1;
@@ -71,6 +73,20 @@ std::optional<int> runTool(wchar_t* command) {
         line=request;
     }
     auto arg=line.substr(0,line.find_first_of(L" \t"));
+    if (arg==L"--imgcat") {
+        if (arg.size()>=line.size()) return 2;
+        auto name=line.substr(arg.size()+1);
+        while (!name.empty() && name.front()==L' ') name.remove_prefix(1);
+        if (name.size()>=2 && name.front()==L'"' && name.back()==L'"') name=name.substr(1,name.size()-2);
+        if (name.empty()) return 2;
+        attachConsole();
+        preserveConsole();
+        if (FAILED(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED))) return 1;
+        int status=printThumbnail(std::filesystem::path(name));
+        CoUninitialize();
+        if (status) std::fputs("Cannot show image. Check the path, file size and console output.\n",stderr);
+        return status;
+    }
     if (arg!=L"--plink" && arg!=L"--pscp" && arg!=L"--psftp" &&
         arg!=L"--licenses" && arg!=L"--init-cmd") return std::nullopt;
 

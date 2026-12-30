@@ -24,6 +24,11 @@ jobs:
         run: cmake --build build --config Release --parallel 4
       - name: Exercise terminal, GUI and actual shell sessions
         run: ctest --test-dir build -C Release --output-on-failure --no-tests=error
+      - name: Measure large scrollback and multi-tab worker cleanup
+        run: |
+          .\build\Release\core_tests.exe --benchmark
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .\build\Release\gui_tests.exe (Resolve-Path .\build\Release\my_cmd.exe).Path --stress
       - name: Stage portable app
         id: stage
         run: cmake --install build --config Release --prefix portable
@@ -44,7 +49,7 @@ jobs:
           .\build\Release\gui_tests.exe (Resolve-Path .\portable\my_cmd.exe).Path --viewer
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Add-Type -AssemblyName System.Drawing
-          foreach ($name in 'terminal','search','compact','themes','light','markdown','source','text','image','embedded','syntax','preferences','commands') {
+          foreach ($name in 'terminal','search','compact','themes','light','markdown','source','text','image','embedded','syntax','preferences','commands','inline') {
             $bmp = [Drawing.Bitmap]::new((Resolve-Path "$name.bmp").Path)
             $bmp.Save("$PWD\$name.png", [Drawing.Imaging.ImageFormat]::Png)
             $bmp.Dispose()

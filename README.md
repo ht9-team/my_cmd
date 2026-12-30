@@ -42,7 +42,7 @@ Markdown 使用 MD4C 的 GitHub 方言。独立成段的[本地插图](docs/embe
 
 **[代码高亮](docs/syntax.png)**　C/C++、Python、PowerShell、Shell、JS/TS、JSON、XML、YAML、TOML、INI 等按文件扩展名着色。Markdown 围栏代码块按语言标识着色。高亮基于词法规则，跨页的注释或字符串可能不能连续着色。
 
-目录列表最多显示 20,000 项。单张图片文件限 128 MiB，宽高各不超过 16,384 像素，总像素数不超过 33,554,432。文件浏览器读取本机文件，不会列出 SSH 服务器上的文件。终端字符网格不解析图片协议。
+目录列表最多显示 20,000 项。单张图片文件限 128 MiB，宽高各不超过 16,384 像素，总像素数不超过 33,554,432。文件浏览器读取本机文件，不会列出 SSH 服务器上的文件。终端还可以显示下文介绍的字符缩略图。
 
 ```powershell
 .\my_cmd.exe --view "D:\Projects\README.md"
@@ -51,6 +51,18 @@ Markdown 使用 MD4C 的 GitHub 方言。独立成段的[本地插图](docs/embe
 ```
 
 在默认 CMD 中还可以输入 `view README.md` 或 `view "D:\Photos\photo.jpg"`，在单独窗口查看文件。
+
+## 在命令行显示图片
+
+在默认 CMD 中执行 `imgcat "D:\Photos\photo.jpg"` 可把图片缩略图直接输出在命令行中，和文字一起滚动。需要查看原始像素时，用 `view "D:\Photos\photo.jpg"` 打开图片预览。在其他本地终端中也能使用以下命令。
+
+```powershell
+.\my_cmd.exe --imgcat "D:\Photos\photo.jpg"
+```
+
+`imgcat` 使用系统 WIC 读取不超过 32 MiB、总像素数不超过 33,554,432 的图片，输出 ANSI 真彩色上下半块。每个字符单元表示两个色块，最多 160 列、64 行，透明度按黑色底合成。需要可写的控制台。
+
+终端解析器支持 iTerm2 OSC 1337 的单段 `File=inline=1` 子集，接受 PNG、JPEG 和 BMP，整数宽高按字符格限制，不写入磁盘。编码后的序列内容最多 2 MiB，图片最多 4,194,304 像素。部分 Windows ConPTY 版本会过滤此序列，本地 `imgcat` 直接输出 ANSI 颜色，不依赖协议透传。
 
 ## 保存和恢复多个窗口
 
@@ -155,9 +167,9 @@ Markdown 使用 MD4C 的 GitHub 方言。独立成段的[本地插图](docs/embe
 
 ## 配置
 
-首次启动使用内置默认值。按 **Ctrl+,** 打开图形设置，可调整字体、字号、历史行数、默认命令、默认工作区、会话恢复、复制粘贴和预览快捷键。点“保存”只写入修改的字段，并在当前窗口立即重载。其他窗口可手动重载。
+首次启动使用内置默认值。按 **Ctrl+,** 打开[图形设置](docs/preferences.png)，可调整字体、字号、历史行数、默认命令、默认工作区、会话恢复、复制粘贴和预览快捷键。点“保存”只写入修改的字段，并在当前窗口立即重载。其他窗口可手动重载。
 
-**Ctrl+Shift+J** 打开命令面板，输入中文名称或英文标识（如 `new_tab`、`workspace`、`ssh`）筛选，按 ↑ / ↓ 选择，Enter 执行，Esc 取消。图形设置中可以重设 14 个 Ctrl+Shift 字母快捷键。选择已经使用的字母会交换两个绑定，也可以关闭单项或全部重置。默认 Ctrl+Shift+P 仍然切换窗格。
+**Ctrl+Shift+J** 打开[命令面板](docs/commands.png)，输入中文名称或英文标识（如 `new_tab`、`workspace`、`ssh`）筛选，按 ↑ / ↓ 选择，Enter 执行，Esc 取消。图形设置中可以重设 14 个 Ctrl+Shift 字母快捷键。选择已经使用的字母会交换两个绑定，也可以关闭单项或全部重置。默认 Ctrl+Shift+P 仍然切换窗格。
 
 也可在 TOML 顶部修改快捷键。例如以下两行把命令面板改为 Ctrl+Shift+P，把切换窗格改为 Ctrl+Shift+J。字母不能重复，空字符串取消绑定。
 

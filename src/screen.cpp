@@ -1,4 +1,5 @@
 #include "screen.hpp"
+#include "thumbnail.hpp"
 #include "settings.hpp"
 #include <array>
 #include <utility>
@@ -312,6 +313,23 @@ void Screen::dispatch(char command) {
     }
 }
 void Screen::osc() {
+    if (seq.starts_with("1337;File=")) {
+        auto& buffer=active();
+        int left=buffer.at.x;
+        auto image=inlineThumbnail(seq,cols-left,height);
+        auto savedStyle=style;
+        for (int y=0;y<image.rows;++y) {
+            buffer.pending=false;
+            buffer.at.x=left;
+            for (int x=0;x<image.columns;++x) {
+                style={image.color(x,y*2),image.color(x,y*2+1)};
+                put(0x2580);
+            }
+            style=savedStyle;
+            if (y+1<image.rows) index();
+        }
+        return;
+    }
     if (seq.starts_with("0;") || seq.starts_with("2;")) {
         title = wide(seq.substr(2,512));
         std::erase_if(title,[](wchar_t c) { return c < 32; });
@@ -336,10 +354,18 @@ void Screen::consume(unsigned char ch) {
         bool capture = state == State::captureTitle || state == oscEsc;
         if (ch == 7 || (ch == '\\' && (state == oscEsc || state == ignoreEsc))) {
             if (capture) this->osc();
+            if (seq.capacity()>8192) std::string{}.swap(seq);
             state = text;
         } else if (ch == 27) state = capture ? oscEsc : ignoreEsc;
         else {
-            if (capture && seq.size() < 4096) seq += char(ch);
+            if (capture) {
+                if (seq.size()<4096 || (seq.size()<MaxInlineSequence && seq.starts_with("1337;File=")))
+                    seq+=char(ch);
+                else if (seq.starts_with("1337;File=")) {
+                    std::string{}.swap(seq);
+                    capture=false;
+                }
+            }
             state = capture ? State::captureTitle : ignore;
         }
         return;

@@ -1,10 +1,13 @@
 #include "screen.hpp"
+#include "thumbnail.hpp"
+#include <chrono>
 #include "workspace.hpp"
 #include "keys.hpp"
 #include "document.hpp"
 #include "settings.hpp"
 #include "resources.hpp"
 #include <windows.h>
+#include <objbase.h>
 #include <iostream>
 #include <fstream>
 #include <stdexcept>
@@ -272,6 +275,39 @@ static void snapshots(const std::filesystem::path& root) {
     CHECK(fs::is_empty(root/L"MyCmd"/L"Sessions"));
     fs::remove_all(root);
 }
+static void inlineImages() {
+    CHECK(SUCCEEDED(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED)));
+    // 2 x 2 BMP with red/green above blue/white. Exercise both OSC terminators.
+    const std::string bmp="Qk1GAAAAAAAAADYAAAAoAAAAAgAAAAIAAAABABgAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAA/wAA////AAAAAP8A/wAAAA==";
+    Screen s(20,4,8);
+    for (auto c:"\x1b]1337;File=width=2;inline=1:"+bmp+"\x1b\\") s.feed(std::string(1,c));
+    CHECK(s.row(0)[0].text==L"▀" && s.row(0)[0].style.fg==0xff0000 && s.row(0)[0].style.bg==0x0000ff);
+    CHECK(s.row(0)[1].style.fg==0x00ff00 && s.row(0)[1].style.bg==0xffffff);
+    s.feed("\x1b]1337;File=inline=0:"+bmp+"\a");
+    s.feed("\x1b]1337;File=inline=1:====\a");
+    s.feed("\x1b]1337;File=inline=1:"+std::string(MaxInlineSequence,'A')+"\aX");
+    CHECK(s.row(0)[2].text==L"X" && s.row(0)[2].style==Style{});
+    s.feed("\r\n\x1b]1337;File=inline=1:"+bmp+"\a");
+    CHECK(s.row(1)[1].text==L"▀");
+    CoUninitialize();
+}
+static void benchmark() {
+    using clock=std::chrono::steady_clock;
+    Screen screen(100,30,20000);
+    std::string batch;
+    for (int i=0;i<20000;++i) batch+="log-"+std::to_string(i)+" 路径 \x1b[32mMATCH\x1b[0m\r\n";
+    auto begin=clock::now();
+    screen.feed(batch);
+    auto parsed=clock::now();
+    auto matches=screen.find(L"match",false);
+    auto searched=clock::now();
+    CHECK(matches.size()==20000);
+    for (int i=0;i<1000;++i) screen.reveal(matches[size_t(i)*19]);
+    auto end=clock::now();
+    auto ms=[](auto elapsed){return std::chrono::duration<double,std::milli>(elapsed).count();};
+    std::cout<<"20k rows: feed_ms="<<ms(parsed-begin)<<" scan_ms="<<ms(searched-parsed)
+             <<" 1000_cached_reveals_ms="<<ms(end-searched)<<std::endl;
+}
 static void input() {
     CHECK(flattenPaste(L"一行\r\n   二行\n\n三行\r\n")==L"一行 二行 三行");
     CHECK(flattenPaste(L"\nhello\tworld\r\n")==L"hello\tworld");
@@ -287,6 +323,7 @@ static void input() {
 int wmain(int argc,wchar_t** argv) {
     try {
         CHECK(argc==2);
+        if (std::wstring_view(argv[1])==L"--benchmark") { benchmark(); return 0; }
         auto settings=loadSettings(argv[1]);
         CHECK(settings.size==16 && settings.history==5000 && settings.accent==0x62D6C2);
         auto path=std::filesystem::temp_directory_path()/("my_cmd_test_"+std::to_string(GetCurrentProcessId())+".toml");
@@ -310,6 +347,7 @@ int wmain(int argc,wchar_t** argv) {
         history();
         wrapAndSearch();
         input();
+        inlineImages();
         paging(path);
         snapshots(path);
         std::cout<<"Parser, scrollback, keyboard, clipboard formatting and TOML tests passed\n";

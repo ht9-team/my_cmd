@@ -81,12 +81,12 @@ static int probe(const wchar_t* eventName) {
     CloseHandle(gate);
     return status==WAIT_OBJECT_0 ? 0 : 16;
 }
-static bool checkClipboard(HWND expectedOwner) {
+static bool checkClipboard(HWND expectedOwner,const wchar_t* expected=L"回显成功 ABC-42") {
     if (GetClipboardOwner()!=expectedOwner) return false;
     if (!OpenClipboard(nullptr)) return false;
     HANDLE h=GetClipboardData(CF_UNICODETEXT);
     auto text=h ? static_cast<const wchar_t*>(GlobalLock(h)) : nullptr;
-    bool ok=text && std::wstring(text).find(L"回显成功 ABC-42")!=std::wstring::npos;
+    bool ok=text && std::wstring(text).find(expected)!=std::wstring::npos;
     if (text) {
         static bool reported=false;
         if (!ok && !reported) {
@@ -120,11 +120,37 @@ static void checkPackage(App& app,const wchar_t* exe) {
     DWORD code=1;
     if (!GetExitCodeProcess(app.pi.hProcess,&code) || code!=0) throw std::runtime_error("Probe exit status");
 }
+static void checkRemote(App& app,const wchar_t* exe) {
+    app.launch(exe,L"--ssh Loop");
+    bool confirmed=false;
+    auto waitText=[&](const wchar_t* marker,const char* description) {
+        app.wait([&] {
+            app.send(WM_COMMAND,SelectScreen);
+            app.send(WM_COMMAND,Copy);
+            if (!confirmed && checkClipboard(app.window,L"Press Return")) {
+                confirmed=true;
+                app.type(L"");
+            }
+            return checkClipboard(app.window,marker);
+        },description);
+    };
+    waitText(L"REMOTE-READY","SSH shell requested a PTY");
+    app.type(L"test-input");
+    waitText(L"SSH-OK 中文回显","Interactive SSH and UTF-8 output");
+    MoveWindow(app.window,15,15,650,390,TRUE);
+    waitText(L"SIZE-UPDATED","Remote PTY resize");
+    app.type(L"finish");
+    if (WaitForSingleObject(app.pi.hProcess,8000)!=WAIT_OBJECT_0) throw std::runtime_error("Remote shutdown");
+}
 int wmain(int argc,wchar_t** argv) {
     if (argc==3 && std::wstring(argv[1])==L"--probe") return probe(argv[2]);
     if (argc!=2 && argc!=3) return 2;
     App app;
     try {
+        if (argc==3 && std::wstring(argv[2])==L"--remote") {
+            checkRemote(app,argv[1]);
+            return 0;
+        }
         if (argc==3 && std::wstring(argv[2])==L"--package") {
             checkPackage(app,argv[1]);
             return 0;

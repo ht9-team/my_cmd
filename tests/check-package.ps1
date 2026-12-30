@@ -4,7 +4,7 @@ $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.
 $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -Last 1
 if (!$dumpbin) { throw 'Missing dumpbin' }
 foreach ($name in 'my_cmd.exe','tools\plink.exe','tools\psftp.exe','tools\pscp.exe') {
-    $exe = (Resolve-Path "portable$name").Path
+    $exe = (Resolve-Path (Join-Path portable $name)).Path
     $report = & $dumpbin.FullName /DEPENDENTS $exe
     if ($LASTEXITCODE) { throw "Cannot inspect $exe" }
     $imports = $report | Where-Object { $_ -match '\.dll\s*$' } | ForEach-Object { $_.Trim() }

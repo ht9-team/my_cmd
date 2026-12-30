@@ -13,7 +13,7 @@ struct Form {
         SetDlgItemTextW(dlg,IDC_USER,remote.user.c_str());
         SetDlgItemInt(dlg,IDC_PORT,remote.port,FALSE);
         SetDlgItemTextW(dlg,IDC_KEYFILE,remote.identity.c_str());
-        SetDlgItemTextW(dlg,IDC_PIN,remote.hostKey.c_str());
+        SetDlgItemTextW(dlg,IDC_HOST_FINGERPRINT,remote.hostKey.c_str());
     }
     bool submit(HWND dlg) {
         auto read=[&](int id) {
@@ -26,7 +26,7 @@ struct Form {
         remote.host=host;
         remote.user=read(IDC_USER);
         remote.identity=read(IDC_KEYFILE);
-        remote.hostKey=read(IDC_PIN);
+        remote.hostKey=read(IDC_HOST_FINGERPRINT);
         remote.sftp=SendDlgItemMessageW(dlg,IDC_PROTOCOL,CB_GETCURSEL,0,0)==1;
         auto port=read(IDC_PORT);
         if (port.empty() || port.size()>5 || port.find_first_not_of(L"0123456789")!=port.npos)

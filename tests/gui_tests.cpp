@@ -1,6 +1,7 @@
 #include <windows.h>
 #include "actions.hpp"
 #include <filesystem>
+#include <cwchar>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
@@ -19,7 +20,12 @@ struct App {
     template<class Condition> void wait(Condition ready,const char* description) {
         for (int i=0;i<160;++i) {
             if (ready()) { std::cout<<description<<" OK"<<std::endl; return; }
-            if (WaitForSingleObject(pi.hProcess,50)==WAIT_OBJECT_0) break;
+            if (WaitForSingleObject(pi.hProcess,50)==WAIT_OBJECT_0) {
+                DWORD status=0;
+                GetExitCodeProcess(pi.hProcess,&status);
+                std::cerr<<"Unexpected GUI exit 0x"<<std::hex<<status<<std::dec<<std::endl;
+                break;
+            }
         }
         throw std::runtime_error(description);
     }
@@ -60,7 +66,7 @@ struct App {
 };
 // Launched inside the packaged terminal to exercise the real UTF-16/UTF-8 boundary.
 // Checking both the console input and selected screen text catches errors in either direction.
-static int probe() {
+static int probe(const wchar_t* eventName) {
     HANDLE input=GetStdHandle(STD_INPUT_HANDLE),output=GetStdHandle(STD_OUTPUT_HANDLE);
     if (!SetConsoleTitleW(L"PROBE_READY")) return 11;
     wchar_t line[128]{};
@@ -69,36 +75,53 @@ static int probe() {
     constexpr wchar_t response[]=L"\r\n回显成功 ABC-42\r\n";
     if (!WriteConsoleW(output,response,DWORD(std::size(response)-1),&n,nullptr)) return 13;
     if (!SetConsoleTitleW(L"中文回显成功")) return 14;
-    return ReadConsoleW(input,line,127,&n,nullptr) ? 0 : 15;
+    HANDLE gate=OpenEventW(SYNCHRONIZE,FALSE,eventName);
+    if (!gate) return 15;
+    auto status=WaitForSingleObject(gate,20000);
+    CloseHandle(gate);
+    return status==WAIT_OBJECT_0 ? 0 : 16;
 }
-static bool checkClipboard() {
+static bool checkClipboard(HWND expectedOwner) {
+    if (GetClipboardOwner()!=expectedOwner) return false;
     if (!OpenClipboard(nullptr)) return false;
     HANDLE h=GetClipboardData(CF_UNICODETEXT);
-    auto text=static_cast<const wchar_t*>(GlobalLock(h));
+    auto text=h ? static_cast<const wchar_t*>(GlobalLock(h)) : nullptr;
     bool ok=text && std::wstring(text).find(L"回显成功 ABC-42")!=std::wstring::npos;
-    if (text) GlobalUnlock(h);
+    if (text) {
+        static bool reported=false;
+        if (!ok && !reported) {
+            reported=true;
+            std::cerr<<"Screen length "<<std::wcslen(text)<<"; expected ASCII marker present: "
+                     <<(std::wstring(text).find(L"ABC-42")!=std::wstring::npos)<<std::endl;
+        }
+        GlobalUnlock(h);
+    }
     CloseClipboard();
     return ok;
 }
 static void checkPackage(App& app,const wchar_t* exe) {
     wchar_t testExe[MAX_PATH]{};
     GetModuleFileNameW(nullptr,testExe,MAX_PATH);
-    app.launch(exe,L"\""+std::wstring(testExe)+L"\" --probe");
+    std::wstring name=L"Local\\MyCmdTest_"+std::to_wstring(GetCurrentProcessId());
+    HANDLE gate=CreateEventW(nullptr,TRUE,FALSE,name.c_str());
+    if (!gate) throw std::runtime_error("Could not create probe completion event");
+    app.launch(exe,L"\""+std::wstring(testExe)+L"\" --probe "+name);
     app.wait([&]{return app.caption().find(L"PROBE_READY")!=std::wstring::npos;},"Packaged GUI with settings.toml");
     app.type(L"中文输入");
     app.wait([&]{return app.caption().find(L"中文回显成功")!=std::wstring::npos;},"UTF-16 to ConPTY and back");
     app.wait([&]{
         app.send(WM_COMMAND,SelectScreen);
         app.send(WM_COMMAND,Copy);
-        return checkClipboard();
+        return checkClipboard(app.window);
     },"Chinese screen selection copied as Unicode");
-    app.type(L"done");
+    SetEvent(gate);
     if (WaitForSingleObject(app.pi.hProcess,8000)!=WAIT_OBJECT_0) throw std::runtime_error("Probe shutdown");
+    CloseHandle(gate);
     DWORD code=1;
     if (!GetExitCodeProcess(app.pi.hProcess,&code) || code!=0) throw std::runtime_error("Probe exit status");
 }
 int wmain(int argc,wchar_t** argv) {
-    if (argc==2 && std::wstring(argv[1])==L"--probe") return probe();
+    if (argc==3 && std::wstring(argv[1])==L"--probe") return probe(argv[2]);
     if (argc!=2 && argc!=3) return 2;
     App app;
     try {

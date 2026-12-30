@@ -793,7 +793,8 @@ static inline void backend_unthrottle(Backend *be, size_t bufsize)
 static inline int backend_cfg_info(Backend *be)
 { return be->vt->cfg_info(be); }
 
-extern const struct BackendVtable *const backends[];
+extern const struct BackendVtable *const *backends;
+void mycmd_select_file_backends(void);
 /*
  * In programs with a config UI, only the first few members of
  * backends[] will be displayed at the top-level; the others will be

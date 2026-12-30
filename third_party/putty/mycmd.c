@@ -66,5 +66,8 @@ int mycmd_putty(enum MyCmdTool tool, wchar_t *command)
 
     tool_name = (tool == MYCMD_PSCP ? "pscp" : "psftp");
     cmdline_tooltype = TOOLTYPE_FILETRANSFER;
+    mycmd_select_file_backends();
+    settings_set_default_protocol(PROT_SSH);
+    settings_set_default_port(22);
     return mycmd_file_transfer();
 }

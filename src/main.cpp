@@ -7,6 +7,7 @@
 #include "renderer.hpp"
 #include "session.hpp"
 #include "tools.hpp"
+#include "resources.hpp"
 #include <windowsx.h>
 #include <dwmapi.h>
 #include <imm.h>

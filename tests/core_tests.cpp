@@ -1,6 +1,7 @@
 #include "screen.hpp"
 #include "keys.hpp"
 #include "settings.hpp"
+#include "resources.hpp"
 #include <windows.h>
 #include <iostream>
 #include <fstream>
@@ -122,6 +123,13 @@ int wmain(int argc,wchar_t** argv) {
         auto settings=loadSettings(argv[1]);
         CHECK(settings.size==16 && settings.history==5000 && settings.accent==0x62D6C2);
         auto path=std::filesystem::temp_directory_path()/("my_cmd_test_"+std::to_string(GetCurrentProcessId())+".toml");
+        CHECK(!std::filesystem::exists(path));
+        createSettingsIfMissing(path);
+        CHECK(std::filesystem::file_size(path)==std::filesystem::file_size(argv[1]));
+        CHECK(loadSettings(path).font==settings.font);
+        std::ofstream(path)<<"font_size=24\n";
+        createSettingsIfMissing(path);
+        CHECK(loadSettings(path).size==24);
         std::ofstream(path)<<"font_size=9\n";
         bool rejected=false;
         try { (void)loadSettings(path); } catch(const std::exception&) { rejected=true; }

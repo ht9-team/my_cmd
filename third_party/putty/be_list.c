@@ -53,7 +53,7 @@ const int be_default_protocol = -1;
  * List all the configured backends, in the order they should appear
  * in the config box.
  */
-const struct BackendVtable *const backends[] = {
+static const struct BackendVtable *const plink_backends[] = {
     /*
      * Start with the most-preferred network-remote-login protocol.
      * That's SSH if present, otherwise Telnet if present.
@@ -116,3 +116,14 @@ const size_t n_ui_backends =
     + 1
 #endif
     ;
+
+/* The upstream file-transfer tools link an SSH-only be_list.c. Preserve
+ * that restriction even when Plink's other protocols are in this image. */
+const struct BackendVtable *const *backends = plink_backends;
+void mycmd_select_file_backends(void)
+{
+    static const struct BackendVtable *const file_backends[] = {
+        &ssh_backend, &sshconn_backend, NULL
+    };
+    backends = file_backends;
+}

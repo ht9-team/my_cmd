@@ -62,7 +62,8 @@ async def run(*args, expect_ok=True):
         child.kill()
         await child.wait()
         raise
-    print(output.decode("utf-8", errors="replace"), flush=True)
+    if "--licenses" not in args:
+        print(output.decode("utf-8", errors="replace").strip(), flush=True)
     if not expect_ok and b"Host key not in manually configured list" not in output:
         raise RuntimeError("Did not receive explicit host key rejection")
     if (child.returncode == 0) != expect_ok:
@@ -93,6 +94,7 @@ async def check(root):
         for path in ("putty/LICENCE", "tomlplusplus/LICENSE"):
             if (Path("third_party")/path).read_bytes().replace(b"\r", b"") not in notices:
                 raise RuntimeError("Missing upstream license " + path)
+        print("Both embedded licenses OK", flush=True)
         if list(pkg.iterdir()) != [exe]:
             raise RuntimeError("Unexpected files before adding the optional profile")
         with (pkg / "settings.toml").open("a", encoding="utf-8") as config:

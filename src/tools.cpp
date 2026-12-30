@@ -1,21 +1,14 @@
 #include "tools.hpp"
 #include "dialogs.h"
+#include "resources.hpp"
 #include <putty/mycmd.h>
 #include <windows.h>
 #include <cstdio>
 #include <stdexcept>
 #include <string_view>
-#include <system_error>
+#include <cstdlib>
 
 namespace {
-std::string_view resource(int id) {
-    HRSRC item=FindResourceW(nullptr,MAKEINTRESOURCEW(id),RT_RCDATA);
-    HGLOBAL loaded=item ? LoadResource(nullptr,item) : nullptr;
-    auto data=loaded ? static_cast<const char*>(LockResource(loaded)) : nullptr;
-    if (!data) throw std::runtime_error("Missing built-in resource");
-    return {data,SizeofResource(nullptr,item)};
-}
-
 void attachConsole() {
     // GUI processes have no automatic console attachment. Preserve pipes and
     // redirected files passed by the caller. Reopen only real console streams.
@@ -30,6 +23,21 @@ void attachConsole() {
     bind(STD_INPUT_HANDLE,stdin,"CONIN$","r");
     bind(STD_OUTPUT_HANDLE,stdout,"CONOUT$","w");
     bind(STD_ERROR_HANDLE,stderr,"CONOUT$","w");
+}
+
+// PuTTY can exit from inside a callback. Restore the caller's console even
+// on those paths, so the next local CMD prompt still echoes and edits text.
+void preserveConsole() {
+    static DWORD inputMode,outputMode;
+    static const bool input=GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE),&inputMode)!=FALSE;
+    static const bool output=GetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE),&outputMode)!=FALSE;
+    static const UINT inputCP=GetConsoleCP(),outputCP=GetConsoleOutputCP();
+    std::atexit([] {
+        if (input) SetConsoleMode(GetStdHandle(STD_INPUT_HANDLE),inputMode);
+        if (output) SetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE),outputMode);
+        if (inputCP && inputCP!=GetConsoleCP()) SetConsoleCP(inputCP);
+        if (outputCP && outputCP!=GetConsoleOutputCP()) SetConsoleOutputCP(outputCP);
+    });
 }
 
 int installAliases() {
@@ -75,22 +83,6 @@ std::optional<int> runTool(wchar_t* command) {
         return std::ferror(stdout) ? 1 : 0;
     }
     auto tool=arg==L"--plink" ? MYCMD_PLINK : arg==L"--pscp" ? MYCMD_PSCP : MYCMD_PSFTP;
+    preserveConsole();
     return mycmd_putty(tool,command);
-}
-
-void createSettingsIfMissing(const std::filesystem::path& path) {
-    auto sample=resource(IDR_DEFAULT_SETTINGS);
-    HANDLE file=CreateFileW(path.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
-    if (file==INVALID_HANDLE_VALUE) {
-        DWORD error=GetLastError();
-        if (error==ERROR_FILE_EXISTS) return;
-        throw std::system_error(int(error),std::system_category(),"Cannot create settings.toml");
-    }
-    DWORD bytes=0;
-    bool written=WriteFile(file,sample.data(),DWORD(sample.size()),&bytes,nullptr) && bytes==sample.size();
-    CloseHandle(file);
-    if (!written) {
-        DeleteFileW(path.c_str());
-        throw std::runtime_error("Cannot write settings.toml");
-    }
 }

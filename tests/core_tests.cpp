@@ -107,6 +107,35 @@ static void connections(const std::filesystem::path& path) {
     CHECK(file.sftp && file.port==2222 && file.command().starts_with(L"--psftp -P 2222 "));
     std::filesystem::remove(path);
 }
+static void colorSchemes(const std::filesystem::path& path) {
+    Screen screen(18,3,2);
+    screen.feed("\x1b[31;104mA\x1b[38;5;9mB\x1b[38;2;40;80;120mC");
+    auto a=screen.row(0)[0].style,b=screen.row(0)[1].style,c=screen.row(0)[2].style;
+    CHECK(a.fg==AnsiBase+1 && a.bg==AnsiBase+12 && b.fg==AnsiBase+9);
+    CHECK(c.fg==0x285078);
+    for (auto& t:themes) {
+        CHECK(&findTheme(t.name)==&t);
+        CHECK(t.resolve(a.fg,0)==t.ansi[1] && t.resolve(a.bg,0)==t.ansi[12]);
+        CHECK(t.resolve(b.fg,0)==t.ansi[9] && t.resolve(c.fg,0)==0x285078);
+        CHECK(t.resolve(Default,t.foreground)==t.foreground);
+        CHECK(t.surface(0)==t.background && t.surface(100)==t.foreground);
+    }
+    const std::string profile="# 默认主机\r\n[[remote]]\r\nname='Demo'\r\nhost='example.org'\r\n";
+    std::ofstream(path,std::ios::binary)<<"\xef\xbb\xbf"<<"font_size = 19\r\n"<<profile;
+    for (const auto& t:themes) {
+        saveTheme(path,t);
+        auto config=loadSettings(path);
+        CHECK(config.ansi==t.ansi && config.size==19 && config.profiles.size()==1);
+    }
+    std::ifstream in(path,std::ios::binary);
+    std::string actual(std::istreambuf_iterator<char>(in),{});
+    CHECK(actual.ends_with(profile));
+    in.close();
+    std::filesystem::remove(path);
+    saveTheme(path,themes[2]);
+    CHECK(loadSettings(path).ansi==themes[2].ansi);
+    std::filesystem::remove(path);
+}
 static void input() {
     CHECK(keySequence(VK_UP,false,false,false,true)=="\x1bOA");
     CHECK(keySequence(VK_LEFT,false,true,false,false)=="\x1b[1;5D");
@@ -136,6 +165,7 @@ int wmain(int argc,wchar_t** argv) {
         std::filesystem::remove(path);
         CHECK(rejected);
         connections(path);
+        colorSchemes(path);
         parser();
         history();
         wrapAndSearch();

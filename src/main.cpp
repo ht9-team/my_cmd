@@ -1,6 +1,7 @@
 #include "actions.hpp"
 #include "connect.hpp"
 #include "chrome.hpp"
+#include "gallery.hpp"
 #include "dialogs.h"
 #include <shellapi.h>
 #include "keys.hpp"
@@ -128,12 +129,13 @@ class Window {
     UINT_PTR counter=0;
     Rect client, content;
     Chrome chrome;
+    Gallery gallery;
     Node* dragging=nullptr;
     bool resizeWaiting=false;
     std::optional<size_t> movingTab;
     HWND searchEdit=nullptr;
     HFONT editFont=nullptr;
-    HBRUSH editBrush=CreateSolidBrush(RGB(32,44,61));
+    HBRUSH editBrush=nullptr;
     bool finding=false,caseMatch=false,fullscreen=false,elevated=false;
     WINDOWPLACEMENT placement{sizeof(placement)};
     std::vector<Match> hits;
@@ -223,7 +225,70 @@ class Window {
             layout();
         }
     }
+    static COLORREF nativeColor(uint32_t color) {
+        return RGB(color>>16,(color>>8)&255,color&255);
+    }
+    void syncColors() {
+        BOOL dark=!settings.light();
+        DwmSetWindowAttribute(hwnd,20,&dark,sizeof(dark));
+        COLORREF title=nativeColor(settings.surface(4));
+        DwmSetWindowAttribute(hwnd,35,&title,sizeof(title));
+        if (editBrush) DeleteObject(editBrush);
+        editBrush=CreateSolidBrush(nativeColor(settings.surface(10)));
+        if (searchEdit) InvalidateRect(searchEdit,nullptr,TRUE);
+        redraw();
+    }
+    void previewTheme(int index) {
+        gallery.index=std::clamp(index,0,themeCount-1);
+        static_cast<Theme&>(settings)=themes[gallery.index];
+        gallery.layout(renderer,client);
+        syncColors();
+    }
+    void showGallery() {
+        if (finding) showSearch(false);
+        if (GetCapture()==hwnd) ReleaseCapture();
+        SetFocus(hwnd);
+        gallery=Gallery{};
+        gallery.saved=settings;
+        gallery.open=true;
+        for (int i=0;i<themeCount;++i)
+            if (std::wstring_view(settings.name)==themes[i].name) gallery.index=i;
+        gallery.layout(renderer,client);
+        redraw();
+    }
+    void finishGallery(bool apply) {
+        gallery.open=false;
+        if (!apply) {
+            static_cast<Theme&>(settings)=gallery.saved;
+            syncColors();
+            return;
+        }
+        previewTheme(gallery.index);
+        try {
+            saveTheme(appDirectory()/L"settings.toml",settings);
+            notice(std::wstring(L"Theme    ")+settings.name);
+        } catch (const std::exception&) {
+            notice(L"仅本次生效，未能写入 settings.toml");
+        }
+    }
+    void galleryKey(unsigned vk,bool shift) {
+        switch (vk) {
+        case VK_HOME: previewTheme(0); break;
+        case VK_END: previewTheme(themeCount-1); break;
+        case VK_LEFT: previewTheme(gallery.index-1); break;
+        case VK_RIGHT: previewTheme(gallery.index+1); break;
+        case VK_TAB: previewTheme((gallery.index+(shift?themeCount-1:1))%themeCount); break;
+        case VK_UP: previewTheme(gallery.index-gallery.columns); break;
+        case VK_DOWN: previewTheme(gallery.index+gallery.columns); break;
+        case VK_PRIOR: previewTheme(gallery.index-gallery.columns*gallery.rows); break;
+        case VK_NEXT: previewTheme(gallery.index+gallery.columns*gallery.rows); break;
+        case VK_SPACE: gallery.preview=!gallery.preview; previewTheme(gallery.index); break;
+        case VK_RETURN: finishGallery(true); break;
+        case VK_ESCAPE: finishGallery(false); break;
+        }
+    }
     void configure() {
+        syncColors();
         renderer.configure(settings,GetDpiForWindow(hwnd));
         auto font=CreateFontW(-int(14*renderer.scale),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,
                               OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");
@@ -310,6 +375,7 @@ class Window {
         content={0,bar,client.w,std::max(1.f,client.h-bar-renderer.status)};
         if (tabs.empty()) return;
         chrome.layout(renderer,client.w,current,tabs.size(),finding);
+        if (gallery.open) gallery.layout(renderer,client);
         if (finding) {
             auto e=chrome.editor;
             MoveWindow(searchEdit,int(e.x),int(e.y+renderer.scale),int(e.w),int(e.h),TRUE);
@@ -409,8 +475,8 @@ class Window {
         if (!tabs.empty() && (!IsIconic(hwnd) || print)) {
             renderer.begin(hwnd,settings.background,print);
             float s=renderer.scale,bar=renderer.bar;
-            renderer.fill({0,0,client.w,bar},0x0C111B);
-            renderer.fill({0,bar-1,client.w,1},0x273344);
+            renderer.fill({0,0,client.w,bar},settings.surface(4));
+            renderer.fill({0,bar-1,client.w,1},settings.surface(15));
             for (size_t slot=0;slot<chrome.count;++slot) {
                 size_t i=chrome.first+slot;
                 auto& tab=tabs[i];
@@ -420,7 +486,7 @@ class Window {
             if (finding) matchCount=std::to_wstring(hitIndex+1)+L" / "+std::to_wstring(hits.size());
             chrome.draw(renderer,settings,caseMatch,matchCount);
             auto panes=tabs[current].panes();
-            if (panes.size()>1) renderer.fill(content,0x374356);
+            if (panes.size()>1) renderer.fill(content,settings.background==themes[0].background?0x374356:settings.surface(26));
             for (auto* p:panes) {
                 if (p->box.w<=0 || p->box.h<=0) continue;
                 renderer.fill(p->box,settings.background);
@@ -432,12 +498,12 @@ class Window {
                 renderer.fill(divider->divider,settings.accent,0.72f);
             auto& p=active();
             float bottom=client.h-renderer.status;
-            renderer.fill({0,bottom,client.w,renderer.status},0x151D2B);
-            renderer.fill({0,bottom,client.w,1},0x263447);
+            renderer.fill({0,bottom,client.w,renderer.status},settings.surface(5));
+            renderer.fill({0,bottom,client.w,1},settings.surface(14));
             float start=26*s;
             renderer.dot(15*s,bottom+renderer.status/2,3.5f*s,p.session?settings.accent:0xFA9177);
             if (elevated) {
-                renderer.text(L"Admin",{start,bottom,50*s,renderer.status},0xF5C882);
+                renderer.text(L"Admin",{start,bottom,50*s,renderer.status},settings.light()?0x8B5000:0xF5C882);
                 start+=51*s;
             }
             std::wstring status=feedback;
@@ -452,12 +518,13 @@ class Window {
             }
             bool roomy=client.w>=490*s;
             float right=client.w-(roomy?218:105)*s;
-            renderer.text(status,{start,bottom,right-start-8*s,renderer.status},0xB8C7D9);
-            if (roomy) renderer.text(L"UTF-8",{right,bottom,58*s,renderer.status},0x9CAEC5);
+            renderer.text(status,{start,bottom,right-start-8*s,renderer.status},settings.surface(85));
+            if (roomy) renderer.text(L"UTF-8",{right,bottom,58*s,renderer.status},settings.surface(73));
             auto grid=std::to_wstring(p.screen.columns())+L" × "+std::to_wstring(p.screen.lines());
-            renderer.text(grid,{client.w-(roomy?150:91)*s,bottom,86*s,renderer.status},0xB8C7D9);
+            renderer.text(grid,{client.w-(roomy?150:91)*s,bottom,86*s,renderer.status},settings.surface(85));
             if (roomy) renderer.text(std::to_wstring(MulDiv(settings.size,100,initialSize))+L"%",
-                                     {client.w-60*s,bottom,58*s,renderer.status},0xB8C7D9);
+                                     {client.w-60*s,bottom,58*s,renderer.status},settings.surface(85));
+            if (gallery.open) gallery.draw(renderer,client);
             renderer.end(hwnd);
         }
         if (!print) EndPaint(hwnd,&ps);
@@ -519,6 +586,7 @@ class Window {
                 if (auto remote=connectDialog(hwnd,settings.profiles,id==Sftp); remote && IsWindow(hwnd))
                     openRemote(*remote);
                 break;
+            case ShowThemes: if (gallery.open) finishGallery(false); else showGallery(); break;
             case SearchBuffer: showSearch(true); break;
             case DismissSearch: showSearch(false); break;
             case FindPrevious: runSearch(-1); break;
@@ -602,6 +670,7 @@ class Window {
         add(Paste,L"粘贴\tCtrl+Shift+V");
         AppendMenuW(popup,MF_SEPARATOR,0,nullptr);
         add(ToggleFullscreen,fullscreen?L"退出全屏\tF11":L"全屏\tF11");
+        add(ShowThemes,L"配色方案…\tCtrl+Shift+K");
         add(OpenSettings,L"编辑设置\tCtrl+,");
         add(ReloadSettings,L"重新加载设置\tCtrl+Shift+R");
         POINT pt{x,y};
@@ -618,6 +687,12 @@ class Window {
     bool key(unsigned vk) {
         if (tabs.empty() || vk==VK_PROCESSKEY || vk==VK_PACKET) return false;
         bool ctrl=pressed(VK_CONTROL), shift=pressed(VK_SHIFT), alt=pressed(VK_MENU);
+        if (gallery.open) {
+            if (alt && vk==VK_F4) return false;
+            if (ctrl && shift && vk=='K') finishGallery(false);
+            else galleryKey(vk,shift);
+            return true;
+        }
         if (vk==VK_F11 && !alt && !ctrl && !shift) { toggleFullscreen(); return true; }
         if (alt && !ctrl && vk>=VK_LEFT && vk<=VK_DOWN) { arrow(vk,shift); return true; }
         if (ctrl && !alt) {
@@ -633,6 +708,7 @@ class Window {
             if (shift) {
                 switch (vk) {
                 case VK_SPACE: menu(12,int(renderer.bar)); return true;
+                case 'K': action(ShowThemes); return true;
                 case 'F': action(SearchBuffer); return true;
                 case 'R': action(ReloadSettings); return true;
                 case 'S': action(Ssh); return true;
@@ -681,6 +757,19 @@ class Window {
     }
     void mouse(UINT msg,int x,int y,WPARAM flags) {
         bool left=msg==WM_LBUTTONDOWN || msg==WM_LBUTTONDBLCLK, right=msg==WM_RBUTTONDOWN;
+        if (gallery.open) {
+            int hit=gallery.hit(float(x),float(y));
+            if (gallery.preview && hit<themeCount) hit=-1;
+            if (hit!=gallery.hover) { gallery.hover=hit; redraw(); }
+            if (right || (left && hit==Gallery::cancel)) finishGallery(false);
+            else if (left && hit==Gallery::apply) finishGallery(true);
+            else if (left && hit==Gallery::inspect) galleryKey(VK_SPACE,false);
+            else if (left && hit>=0 && hit<themeCount) {
+                previewTheme(hit);
+                if (msg==WM_LBUTTONDBLCLK) finishGallery(true);
+            }
+            return;
+        }
         if (msg==WM_MOUSEMOVE) {
             if (!chrome.tracking) {
                 TRACKMOUSEEVENT ev{sizeof(ev),TME_LEAVE,hwnd,0};
@@ -803,6 +892,7 @@ class Window {
         int steps=wheel/WHEEL_DELTA;
         wheel%=WHEEL_DELTA;
         if (!steps) return;
+        if (gallery.open) return previewTheme(gallery.index-steps*gallery.columns);
         if (wp&MK_CONTROL) return zoom(steps);
         POINT where{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
         ScreenToClient(hwnd,&where);
@@ -830,8 +920,8 @@ class Window {
         case WM_CTLCOLOREDIT:
             if (reinterpret_cast<HWND>(lp)==searchEdit) {
                 auto dc=reinterpret_cast<HDC>(wp);
-                SetBkColor(dc,RGB(32,44,61));
-                SetTextColor(dc,RGB(232,240,255));
+                SetBkColor(dc,nativeColor(settings.surface(10)));
+                SetTextColor(dc,nativeColor(settings.foreground));
                 return reinterpret_cast<LRESULT>(editBrush);
             }
             break;
@@ -861,6 +951,11 @@ class Window {
                 POINT pos{};
                 GetCursorPos(&pos);
                 ScreenToClient(hwnd,&pos);
+                if (gallery.open) {
+                    int hit=gallery.hit(float(pos.x),float(pos.y));
+                    SetCursor(LoadCursorW(nullptr,hit>=(gallery.preview?themeCount:0)?IDC_HAND:IDC_ARROW));
+                    return TRUE;
+                }
                 auto cursor=pos.y<renderer.bar || pos.y>=content.y+content.h ? IDC_ARROW : IDC_IBEAM;
                 if (chrome.hit(float(pos.x),float(pos.y))) cursor=IDC_HAND;
                 if (!tabs.empty()) if (auto node=tabs[current].root->barAt(float(pos.x),float(pos.y)))
@@ -886,7 +981,7 @@ class Window {
                     if (HIWORD(wp)==EN_CHANGE && finding) SetTimer(hwnd,2,80,nullptr);
                 } else action(LOWORD(wp));
                 return 0;
-            case WM_CHAR: case WM_SYSCHAR: character(wchar_t(wp),msg==WM_SYSCHAR); return 0;
+            case WM_CHAR: case WM_SYSCHAR: if (!gallery.open) character(wchar_t(wp),msg==WM_SYSCHAR); return 0;
             case WM_MOUSEWHEEL: scroll(wp,lp); return 0;
             case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: case WM_LBUTTONUP: case WM_RBUTTONDOWN: case WM_RBUTTONUP:
             case WM_MBUTTONDOWN: case WM_MBUTTONUP: case WM_MOUSEMOVE:
@@ -940,10 +1035,6 @@ public:
             CW_USEDEFAULT,CW_USEDEFAULT,std::min(MulDiv(1050,dpi,96),GetSystemMetrics(SM_CXSCREEN)),
             std::min(MulDiv(690,dpi,96),GetSystemMetrics(SM_CYSCREEN)),nullptr,nullptr,instance,this))
             throw std::runtime_error("Could not create window");
-        BOOL dark=TRUE;
-        DwmSetWindowAttribute(hwnd,20,&dark,sizeof(dark));
-        COLORREF titleColor=RGB(12,17,27);
-        DwmSetWindowAttribute(hwnd,35,&titleColor,sizeof(titleColor));
         searchEdit=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|ES_AUTOHSCROLL,0,0,0,0,hwnd,
                              reinterpret_cast<HMENU>(IDC_SEARCH),instance,nullptr);
         if (!searchEdit) throw std::runtime_error("Cannot create search field");

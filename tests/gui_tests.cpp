@@ -99,7 +99,7 @@ static bool checkClipboard(HWND expectedOwner,const wchar_t* expected=L"回显�
     CloseClipboard();
     return ok;
 }
-static int capture(HWND window,const char* name) {
+static int capture(HWND window,const char* name,int px=-1,int py=-1) {
     RECT rc{};
     GetClientRect(window,&rc);
     HDC dc=CreateCompatibleDC(nullptr);
@@ -120,19 +120,22 @@ static int capture(HWND window,const char* name) {
     int divider=-1;
     auto row=static_cast<const DWORD*>(pixels)+(rc.bottom/2)*rc.right;
     for (int x=1;x<rc.right;++x) if ((row[x]&0xffffff)==0x374356) { divider=x; break; }
+    if (px>=0 && py>=0 && px<rc.right && py<rc.bottom)
+        divider=int(static_cast<const DWORD*>(pixels)[py*rc.right+px]&0xffffff);
     BITMAPFILEHEADER header{};
     header.bfType=0x4d42;
     header.bfOffBits=sizeof(header)+sizeof(h);
     size_t size=size_t(rc.right)*rc.bottom*4;
     header.bfSize=DWORD(header.bfOffBits+size);
-    std::ofstream out(name,std::ios::binary);
-    out.write(reinterpret_cast<const char*>(&header),sizeof(header));
-    out.write(reinterpret_cast<const char*>(&h),sizeof(h));
-    out.write(static_cast<const char*>(pixels),size);
+    std::ofstream out;
+    if (name) out.open(name,std::ios::binary);
+    if (name) out.write(reinterpret_cast<const char*>(&header),sizeof(header));
+    if (name) out.write(reinterpret_cast<const char*>(&h),sizeof(h));
+    if (name) out.write(static_cast<const char*>(pixels),size);
     SelectObject(dc,old);
     DeleteObject(bitmap);
     DeleteDC(dc);
-    if (!out) throw std::runtime_error("Cannot write window image");
+    if (name && !out) throw std::runtime_error("Cannot write window image");
     return divider;
 }
 static void checkPackage(App& app,const wchar_t* exe) {
@@ -213,6 +216,19 @@ static void preview(App& app,const wchar_t* exe) {
     Sleep(180);
     capture(app.window,"search.bmp");
     app.send(WM_COMMAND,DismissSearch);
+    MoveWindow(app.window,10,10,1120,735,TRUE);
+    app.send(WM_COMMAND,ShowThemes);
+    if (capture(app.window,"themes.bmp",3,3)!=0x111823) throw std::runtime_error("Missing theme gallery");
+    auto press=[&](int vk){
+        PostMessageW(app.window,WM_KEYDOWN,vk,1);
+        PostMessageW(app.window,WM_KEYUP,vk,1);
+    };
+    press(VK_END);
+    press(VK_SPACE);
+    app.wait([&]{return capture(app.window,nullptr,5,200)==0xFBF1C7;},"Light theme live preview");
+    capture(app.window,"light.bmp");
+    press(VK_ESCAPE);
+    app.wait([&]{return capture(app.window,nullptr,5,200)==0x10151F;},"Cancel restores dark theme");
     MoveWindow(app.window,10,10,425,405,TRUE);
     Sleep(200);
     capture(app.window,"compact.bmp");

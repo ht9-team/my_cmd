@@ -41,6 +41,9 @@ void Renderer::configure(const Settings& settings, UINT dpi) {
     regular = format(name,size,false);
     bold = format(name,size,true);
     label = format(L"Segoe UI",13*scale,false);
+    heading = format(L"Segoe UI",19*scale,true);
+    mini = format(L"Consolas",13*scale,false);
+    subtitle = format(L"Segoe UI",14*scale,true);
     Ptr<IDWriteInlineObject> ellipsis;
     DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER,0,0};
     if (SUCCEEDED(fonts->CreateEllipsisTrimmingSign(label.Get(),ellipsis.GetAddressOf())))
@@ -126,6 +129,11 @@ void Renderer::icon(Icon glyph,Rect rect,uint32_t color) {
         target->DrawEllipse(D2D1::Ellipse({x-1.5f*s,y-1.5f*s},5*s,5*s),brush.Get(),1.5f*s);
         stroke(2,2,7,7); break;
     case Icon::Folder: box(-7,-4,14,10); stroke(-6,-6,-1,-6); break;
+    case Icon::Palette:
+        target->DrawEllipse(D2D1::Ellipse({x,y},7*s,7*s),brush.Get(),1.4f*s);
+        for (auto p:{D2D1::Point2F(-3,-2),D2D1::Point2F(1,-3),D2D1::Point2F(3,1),D2D1::Point2F(-2,3)})
+            dot(x+p.x*s,y+p.y*s,1.2f*s,color);
+        break;
     case Icon::Dots: for (int i=-1;i<=1;++i) dot(x+5*i*s,y,1.3f*s,color); break;
     }
 }
@@ -149,8 +157,8 @@ void Renderer::paint(const Screen& screen, Rect area, const Settings& settings,
             const Cell& first = row[x];
             if (!first.width) { ++x; continue; }
             auto st = first.style;
-            uint32_t fg = st.fg==Default ? settings.foreground : st.fg;
-            uint32_t bg = st.bg==Default ? settings.background : st.bg;
+            uint32_t fg = settings.resolve(st.fg,settings.foreground);
+            uint32_t bg = settings.resolve(st.bg,settings.background);
             if (st.inverse) std::swap(fg,bg);
             auto selected = [&](int i) {
                 return selection && (selection->contains(i,y) ||

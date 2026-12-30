@@ -1,4 +1,6 @@
 #include "settings.hpp"
+#include "resources.hpp"
+#include "dialogs.h"
 #include <windows.h>
 #include <algorithm>
 #include <toml++/toml.hpp>
@@ -55,6 +57,7 @@ Settings loadSettings(const std::filesystem::path& path) {
     result.shell = wide(shell);
     result.font = wide(font);
     read("copy_on_select",result.copyOnSelect);
+    read("ctrl_v_paste",result.ctrlVPaste);
     if (config.contains("remote")) {
         auto entries=config["remote"].as_array();
         if (!entries || entries->size()>100) throw std::runtime_error("Expected up to 100 [[remote]] tables");
@@ -91,5 +94,60 @@ Settings loadSettings(const std::filesystem::path& path) {
     color("background", result.background);
     color("foreground", result.foreground);
     color("accent", result.accent);
+    std::string theme;
+    read("theme",theme);
+    if (!theme.empty()) static_cast<Theme&>(result)=findTheme(wide(theme));
     return result;
+}
+
+// Replace only the TOML value. Keep comments, custom colors, connection
+// profiles and the original line endings intact, including a UTF-8 BOM.
+void saveTheme(const std::filesystem::path& path,const Theme& theme) {
+    const bool existing=std::filesystem::exists(path);
+    std::string source;
+    if (existing) {
+        std::ifstream in(path,std::ios::binary);
+        if (!in) throw std::runtime_error("Cannot read settings.toml");
+        source.assign(std::istreambuf_iterator<char>(in),{});
+        if (in.bad()) throw std::runtime_error("Cannot read settings.toml");
+    } else {
+        source=resource(IDR_DEFAULT_SETTINGS);
+    }
+    auto table=toml::parse(source);
+    auto literal="'"+utf8(theme.name)+"'";
+    const size_t bom=source.starts_with("\xef\xbb\xbf")?3:0;
+    if (auto item=table.get("theme")) {
+        if (!item->is_string()) throw std::runtime_error("Invalid theme setting");
+        auto offset=[&](toml::source_position pos) {
+            size_t i=bom;
+            for (uint32_t n=1;n<pos.line;++n) {
+                auto end=source.find('\n',i);
+                if (end==source.npos) throw std::runtime_error("Invalid TOML source range");
+                i=end+1;
+            }
+            for (uint32_t n=1;n<pos.column && i<source.size();++n) {
+                ++i;
+                while (i<source.size() && (source[i]&0xc0)==0x80) ++i;
+            }
+            return i;
+        };
+        auto start=offset(item->source().begin),end=offset(item->source().end);
+        source.replace(start,end-start,literal);
+    } else {
+        source.insert(bom,"theme = "+literal+(source.find("\r\n")!=source.npos?"\r\n":"\n"));
+    }
+    if (toml::parse(source)["theme"].value_or(std::string{})!=utf8(theme.name))
+        throw std::runtime_error("Cannot update theme");
+    auto temp=path;
+    temp+=L"."+std::to_wstring(GetCurrentProcessId())+L"."+std::to_wstring(GetTickCount64())+L".tmp";
+    HANDLE h=CreateFileW(temp.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if (h==INVALID_HANDLE_VALUE) throw std::runtime_error("Cannot create settings file");
+    DWORD n=0;
+    bool ok=source.size()<=MAXDWORD && WriteFile(h,source.data(),DWORD(source.size()),&n,nullptr)
+        && n==source.size() && FlushFileBuffers(h);
+    CloseHandle(h);
+    if (!ok || !MoveFileExW(temp.c_str(),path.c_str(),MOVEFILE_WRITE_THROUGH|(existing?MOVEFILE_REPLACE_EXISTING:0))) {
+        DeleteFileW(temp.c_str());
+        throw std::runtime_error("Cannot save settings.toml");
+    }
 }

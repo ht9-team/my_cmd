@@ -8,6 +8,7 @@
 #include <vector>
 
 constexpr uint32_t Default = 0x1000000;
+constexpr uint32_t AnsiBase = Default+1; // resolve at paint time, including scrollback
 struct Style {
     uint32_t fg = Default, bg = Default;
     bool bold = false, underline = false, inverse = false, strike = false, faint = false;

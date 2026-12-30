@@ -26,6 +26,7 @@ void Chrome::layout(const Renderer& r,float width,size_t current,size_t total,bo
         right=left-4*s;
     } else {
         button(right-=unit,ShowMenu,Icon::Dots,L"更多操作");
+        if (width>=650*s) button(right-=unit,ShowThemes,Icon::Palette,L"配色方案    Ctrl+Shift+K");
         if (width>=440*s) button(right-=unit,SearchBuffer,Icon::Search,L"搜索此窗格    Ctrl+Shift+F");
         if (width>=500*s) button(right-=unit,Right,Icon::Split,L"向右分屏    Ctrl+Shift+D");
         if (width>=575*s) button(right-=72*s,Ssh,Icon::Link,L"SSH / SFTP    Ctrl+Shift+S",68*s);
@@ -49,17 +50,17 @@ void Chrome::draw(Renderer& r,const Settings& colors,bool matchCase,std::wstring
     float s=r.scale;
     if (!counter.empty()) {
         auto box=Rect{editor.x-32*s,5*s,editor.w+findCount.w+36*s,r.bar-10*s};
-        r.rounded(box,6*s,0x202C3D);
+        r.rounded(box,6*s,colors.surface(10));
         r.icon(Icon::Search,{box.x,box.y,32*s,box.h},colors.accent);
-        r.text(counter,findCount,0xBAC8D9);
+        r.text(counter,findCount,colors.surface(86));
         r.fill({box.x+5*s,box.y+box.h-2*s,box.w-10*s,2*s},colors.accent);
     }
     for (auto& b:buttons) {
         bool hover=b.area.contains(pointerX,pointerY);
         bool selected=b.action==ToggleCase && matchCase;
         if (b.action==Ssh || hover || selected)
-            r.rounded(b.area,6*s,b.action==Ssh || selected?colors.accent:0xABC1DC,hover?0.23f:0.12f);
-        auto ink=hover?0xF0F6FF:0xB9C5D8;
+            r.rounded(b.area,6*s,b.action==Ssh || selected?colors.accent:colors.foreground,hover?0.23f:0.12f);
+        auto ink=hover?colors.foreground:colors.surface(82);
         if (b.action==ToggleCase) {
             r.text(L"Aa",{b.area.x+7*s,b.area.y,24*s,b.area.h},selected?colors.accent:ink);
         } else if (b.action==Ssh) {
@@ -73,12 +74,12 @@ void Chrome::tab(Renderer& r,const Settings& colors,size_t slot,std::wstring_vie
     float s=r.scale,x=tabStart+slot*tabWidth;
     Rect area{x,5*s,tabWidth-3*s,r.bar-9*s};
     bool over=area.contains(pointerX,pointerY);
-    if (active || over) r.rounded(area,7*s,active?0x243246:0x1B2635);
+    if (active || over) r.rounded(area,7*s,active?colors.surface(14):colors.surface(9));
     if (active) r.rounded({x+12*s,r.bar-4*s,area.w-24*s,2*s},s,colors.accent);
-    r.icon(remote?Icon::Link:Icon::Terminal,{x+4*s,0,29*s,r.bar},active?colors.accent:0x879AB4);
-    r.text(title,{x+35*s,0,tabWidth-68*s,r.bar},active?0xF1F6FB:0xBECBDD);
+    r.icon(remote?Icon::Link:Icon::Terminal,{x+4*s,0,29*s,r.bar},active?colors.accent:colors.surface(65));
+    r.text(title,{x+35*s,0,tabWidth-68*s,r.bar},active?colors.foreground:colors.surface(80));
     Rect close{x+tabWidth-32*s,(r.bar-24*s)/2,24*s,24*s};
-    if (close.contains(pointerX,pointerY)) r.rounded(close,5*s,0x56647D,0.65f);
+    if (close.contains(pointerX,pointerY)) r.rounded(close,5*s,colors.surface(35),0.65f);
     if (unread && !over && !active) r.dot(close.x+12*s,r.bar/2,3.5f*s,colors.accent);
-    else r.icon(Icon::Close,close,over?0xFFFFFF:0x91A1B7);
+    else r.icon(Icon::Close,close,over?colors.foreground:colors.surface(70));
 }

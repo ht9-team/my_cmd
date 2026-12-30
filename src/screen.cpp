@@ -4,13 +4,9 @@
 #include <utility>
 
 namespace {
-constexpr uint32_t palette[] = {
-    0x141922,0xF27780,0x94DDA0,0xEFC471,0x72A8F8,0xC59BF9,0x66D5DF,0xD6DFEA,
-    0x65758D,0xFF95A0,0xACF1B4,0xFFE19F,0x97C5FF,0xE2BFFF,0x93EBF3,0xFFFFFF
-};
 uint32_t indexed(int i) {
     i = std::clamp(i, 0, 255);
-    if (i < 16) return palette[i];
+    if (i < 16) return AnsiBase+i;
     if (i > 231) return (8 + (i - 232) * 10) * 0x010101;
     constexpr int v[]{0,95,135,175,215,255};
     i -= 16;

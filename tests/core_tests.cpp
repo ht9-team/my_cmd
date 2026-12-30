@@ -1,0 +1,89 @@
+#include "screen.hpp"
+#include "keys.hpp"
+#include "settings.hpp"
+#include <windows.h>
+#include <iostream>
+#include <fstream>
+#include <stdexcept>
+#define CHECK(expr) do { if (!(expr)) throw std::runtime_error("line " + std::to_string(__LINE__) + ": " #expr); } while (false)
+
+static void parser() {
+    Screen s(12,4,10);
+    std::string input="A中文e\xcc\x81😀\x1b]2;测试\x1b\\";
+    for (char c : input) s.feed(std::string(1,c));
+    CHECK(s.title==L"测试");
+    CHECK(s.row(0)[1].width==2 && s.row(0)[2].width==0);
+    CHECK(s.row(0)[5].text==L"e\u0301" && s.cursor().x==8);
+    CHECK(s.selection({7,0},{0,0})==L"A中文e\u0301😀");
+    s.feed("\x1b[2;3H\x1b[38;2;1;2;3;48;5;196;1mZ");
+    auto c=s.row(1)[2];
+    CHECK(c.style.bold && c.style.fg==0x010203 && c.style.bg==0xff0000);
+    CHECK(s.feed("\x1b[6n")=="\x1b[2;4R");
+    s.feed("\x1b[0m\x1b[?1049hALT\x1b[?25l\x1b[?2004h\x1b[?1h");
+    CHECK(s.alternate() && !s.cursorVisible && s.bracketed && s.applicationKeys);
+    CHECK(s.row(0)[0].text==L"A");
+    s.feed("\x1b[?1049l\x1b[?25h");
+    CHECK(!s.alternate() && s.cursorVisible && s.row(1)[2].text==L"Z");
+    CHECK(s.cursor().x==3 && s.cursor().y==1);
+    s.feed("\x1b[1;3H\x1b[X");
+    CHECK(s.row(0)[1].text.empty() && s.row(0)[2].width==1);
+    s.feed("\x1b[2J\x1b[Habcde\x1b[3D\x1b[2P");
+    CHECK(s.selection({0,0},{5,0})==L"abe");
+    s.feed("\x1b[@F");
+    CHECK(s.selection({0,0},{5,0})==L"abFe");
+    s.feed("\x1b[?1002h\x1b[?1006h");
+    CHECK(s.mouseMode==1002 && s.mouseSgr);
+    s.feed("\x1b[?1002l\x1b[?1006l");
+    CHECK(!s.mouseMode && !s.mouseSgr);
+}
+static void history() {
+    Screen s(4,2,2);
+    s.feed("12345\r\n67\r\n8\r\n9");
+    CHECK(s.historySize()==2);
+    s.scrollView(10);
+    CHECK(s.offset()==2 && s.selection({0,0},{3,1})==L"5\r\n67");
+    s.resize(8,2);
+    CHECK(s.selection({0,0},{7,1})==L"5\r\n67");
+    s.scrollView(-10);
+    CHECK(s.row(0)[0].text==L"8");
+    s.feed("\x1b[?1049h1\r\n2\r\n3\x1b[?1049l");
+    CHECK(s.historySize()==2);
+    s.feed("\x1b[3J");
+    CHECK(s.historySize()==0 && s.offset()==0);
+    s.resize(2,1);
+    s.feed("\x1b[H中!"); // wrap from the last column
+    CHECK(s.row(0)[0].text==L"!");
+    s.feed("\x1b[999999999;999999999H\x1b[999999999P\x1b[999999999L");
+    CHECK(s.cursor().x==1 && s.cursor().y==0);
+    s.feed("\x1b[H\xf0\x28\x8c\x28");
+    CHECK(s.row(0)[0].text==L"\ufffd");
+}
+static void input() {
+    CHECK(keySequence(VK_UP,false,false,false,true)=="\x1bOA");
+    CHECK(keySequence(VK_LEFT,false,true,false,false)=="\x1b[1;5D");
+    CHECK(keySequence('C',false,true,false,false)=="\x03");
+    CHECK(keySequence(VK_F12,false,false,false,false)=="\x1b[24~");
+    CHECK(pasteSequence("a\r\nb\nc",true)=="\x1b[200~a\rb\rc\x1b[201~");
+    CHECK(mouseSequence(0,2,9,true,true)=="\x1b[<0;3;10m");
+    CHECK(wide(utf8(L"终端 🎨"))==L"终端 🎨");
+}
+int wmain(int argc,wchar_t** argv) {
+    try {
+        CHECK(argc==2);
+        auto settings=loadSettings(argv[1]);
+        CHECK(settings.size==16 && settings.history==5000 && settings.accent==0x62D6C2);
+        auto path=std::filesystem::temp_directory_path()/("my_cmd_test_"+std::to_string(GetCurrentProcessId())+".toml");
+        std::ofstream(path)<<"font_size=9\n";
+        bool rejected=false;
+        try { (void)loadSettings(path); } catch(const std::exception&) { rejected=true; }
+        std::filesystem::remove(path);
+        CHECK(rejected);
+        parser();
+        history();
+        input();
+        std::cout<<"Parser, scrollback, keyboard, clipboard formatting and TOML tests passed\n";
+    } catch(const std::exception& e) {
+        std::cerr<<e.what()<<"\n";
+        return 1;
+    }
+}

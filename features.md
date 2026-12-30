@@ -1,0 +1,36 @@
+# Features
+
+## Purpose
+维护纯 C++ Windows 图形终端，在独立会话中运行本机命令行程序。
+
+## Status Rules
+implemented 表示实现已入库，验收结果以对应提交的 Windows CI 和人工检查为准。deferred 表示暂缓。
+
+## Current Capabilities
+
+### 会话与输入 · implemented
+- 目标与结果：支持本地 shell、独立标签和可嵌套的水平或垂直分屏，中文输入、选择复制、粘贴确认。
+- 实现：src/main.cpp、src/session.cpp、src/keys.cpp。每个窗格独立使用 ConPTY，读写和关闭操作在后台执行。
+- 风险与后续：在多种输入法及长时间输出场景下继续验证，检查子进程退出行为。
+
+### 终端与显示 · implemented
+- 目标与结果：提供颜色、光标、滚动历史、备用屏幕与可缩放等宽字体。
+- 实现：src/screen.cpp 增量解析 UTF-8 与 VT，src/renderer.cpp 通过 DirectWrite 和 Direct2D 分段绘制。
+- 风险与后续：复杂 emoji 的宽度可能与前台程序不一致，持续增加边界用例。
+
+### 配置与交付 · implemented
+- 目标与结果：从 settings.toml 读取主题、字体与默认命令，通过 Actions 下载 x64 便携包。
+- 实现：src/settings.cpp、CMakeLists.txt、.github/workflows/windows.yml、tests/。校验并编译第三方源码，执行 CTest。
+- 风险与后续：远端归档不可用会中断构建，升级依赖时复核来源、哈希和许可。
+
+## Planned Features
+- deferred · 调整窗口宽度后按逻辑行重排。当前按物理行保存，需增加软换行标记并验证全屏程序兼容性。
+
+## Technical Principles
+GUI、会话和终端核心均使用 C++20，系统 API 提供窗口、输入、绘制和伪控制台。第三方组件从固定版本源码构建并静态链接。
+
+## Delivery Plan
+Windows x64 构建及核心、GUI 集成测试在 GitHub Actions 执行。通过后打包 EXE、示例配置、说明和依赖许可。
+
+## Change Log
+- 2026-12-30 初始实现，加入 Windows 构建与真实 shell 回归测试。

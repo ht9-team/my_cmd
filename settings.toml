@@ -1,0 +1,9 @@
+# Loaded from the directory containing my_cmd.exe. Restart to apply.
+# Leave shell empty for the system cmd.exe. Examples: 'pwsh.exe', 'wsl.exe -d Ubuntu'
+shell = ''
+font = 'Cascadia Mono'
+font_size = 16          # device-independent pixels, 10..40
+scrollback = 5000       # 0..20000 lines per pane
+background = '#10151F'
+foreground = '#DAE3EF'
+accent = '#62D6C2'

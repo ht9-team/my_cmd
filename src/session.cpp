@@ -1,0 +1,181 @@
+#include "session.hpp"
+#include <array>
+#include <algorithm>
+#include <condition_variable>
+#include <mutex>
+#include <system_error>
+#include <thread>
+#include <utility>
+
+namespace {
+struct Handle {
+    HANDLE h = nullptr;
+    ~Handle() { reset(); }
+    void reset() { if (h) CloseHandle(std::exchange(h,nullptr)); }
+    Handle() = default;
+    Handle(const Handle&) = delete;
+    Handle& operator=(const Handle&) = delete;
+};
+void checked(BOOL ok, const char* operation) {
+    if (!ok) throw std::system_error(int(GetLastError()),std::system_category(),operation);
+}
+struct Attributes {
+    LPPROC_THREAD_ATTRIBUTE_LIST list = nullptr;
+    ~Attributes() {
+        if (list) {
+            DeleteProcThreadAttributeList(list);
+            HeapFree(GetProcessHeap(),0,list);
+        }
+    }
+    void init(HPCON console) {
+        SIZE_T size = 0;
+        InitializeProcThreadAttributeList(nullptr,1,0,&size);
+        auto memory = static_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(HeapAlloc(GetProcessHeap(),0,size));
+        if (!memory) throw std::bad_alloc{};
+        if (!InitializeProcThreadAttributeList(memory,1,0,&size)) {
+            DWORD error = GetLastError();
+            HeapFree(GetProcessHeap(),0,memory);
+            throw std::system_error(int(error),std::system_category(),"InitializeProcThreadAttributeList");
+        }
+        list = memory;
+        checked(UpdateProcThreadAttribute(list,0,PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
+            console,sizeof(HPCON),nullptr,nullptr),"Attach ConPTY");
+    }
+};
+}
+struct Session::Impl {
+    HWND window;
+    UINT_PTR id;
+    HPCON console = nullptr;
+    Handle input, output, process, job;
+    std::mutex mutex;
+    std::condition_variable changed;
+    std::string writes;
+    Output pending;
+    std::optional<COORD> dimensions;
+    bool stopping = false, abandoned = false, notified = false;
+
+    Impl(HWND hwnd, UINT_PTR key) : window(hwnd), id(key) {}
+    ~Impl() { if (console) ClosePseudoConsole(console); }
+    void launch(const std::wstring& command, COORD size) {
+        Handle childIn, childOut, thread;
+        checked(CreatePipe(&childIn.h,&input.h,nullptr,0),"Input pipe");
+        checked(CreatePipe(&output.h,&childOut.h,nullptr,0),"Output pipe");
+        HRESULT hr = CreatePseudoConsole(size,childIn.h,childOut.h,0,&console);
+        if (FAILED(hr)) throw std::system_error(int(hr),std::system_category(),"CreatePseudoConsole");
+        childIn.reset();
+        childOut.reset();
+        Attributes attributes;
+        attributes.init(console);
+        STARTUPINFOEXW startup{};
+        startup.StartupInfo.cb = sizeof(startup);
+        startup.lpAttributeList = attributes.list;
+        PROCESS_INFORMATION pi{};
+        std::wstring line = command;
+        checked(CreateProcessW(nullptr,line.data(),nullptr,nullptr,FALSE,
+            EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT,
+            nullptr,nullptr,&startup.StartupInfo,&pi),"CreateProcessW");
+        process.h = pi.hProcess;
+        thread.h = pi.hThread;
+        job.h = CreateJobObjectW(nullptr,nullptr);
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION info{};
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if (job.h && (!SetInformationJobObject(job.h,JobObjectExtendedLimitInformation,&info,sizeof(info))
+                || !AssignProcessToJobObject(job.h,process.h))) job.reset();
+        if (ResumeThread(thread.h) == DWORD(-1)) {
+            DWORD error = GetLastError();
+            TerminateProcess(process.h,1);
+            throw std::system_error(int(error),std::system_category(),"ResumeThread");
+        }
+    }
+    void notify() {
+        if (!abandoned && !notified) notified = PostMessageW(window,OutputReady,id,0) != 0;
+    }
+    void drain() {
+        std::array<char,32768> data;
+        DWORD n;
+        while (ReadFile(output.h,data.data(),DWORD(data.size()),&n,nullptr) && n) {
+            std::unique_lock lock(mutex);
+            changed.wait(lock,[&] { return abandoned || pending.bytes.size() < 1024*1024; });
+            if (!abandoned) {
+                pending.bytes.append(data.data(),n);
+                notify();
+            }
+        }
+        std::unique_lock lock(mutex);
+        if (!abandoned) {
+            DWORD status = 1;
+            GetExitCodeProcess(process.h,&status);
+            pending.exitCode = status;
+            notify();
+        }
+    }
+    void pump() {
+        for (;;) {
+            std::unique_lock lock(mutex);
+            changed.wait(lock,[&] { return stopping || dimensions || !writes.empty(); });
+            if (stopping) break;
+            auto size = std::exchange(dimensions,std::nullopt);
+            auto bytes = std::exchange(writes,{});
+            lock.unlock();
+            if (size) ResizePseudoConsole(console,*size);
+            for (size_t pos=0;pos<bytes.size();) {
+                DWORD n;
+                if (!WriteFile(input.h,bytes.data()+pos,DWORD(std::min<size_t>(bytes.size()-pos,16384)),
+                               &n,nullptr) || n == 0) break;
+                pos += n;
+            }
+        }
+        // On Windows 10 closing a pseudoconsole can wait for its output pipe to drain.
+        // The reader stays alive and consumes the last frame while this worker closes it.
+        input.reset();
+        ClosePseudoConsole(std::exchange(console,nullptr));
+    }
+    void stop(bool detach) {
+        {
+            std::lock_guard lock(mutex);
+            stopping = true;
+            abandoned |= detach;
+        }
+        changed.notify_all();
+        if (detach) {
+            if (job.h) TerminateJobObject(job.h,1);
+            else TerminateProcess(process.h,1);
+        }
+    }
+};
+Session::Session(HWND window, UINT_PTR id, const std::wstring& command, int columns, int rows)
+    : io(std::make_shared<Impl>(window,id)) {
+    io->launch(command,{SHORT(columns),SHORT(rows)});
+    try {
+        std::thread([state=io]{state->pump();}).detach();
+        std::thread([state=io]{state->drain();}).detach();
+        std::thread([state=io]{
+            WaitForSingleObject(state->process.h,INFINITE);
+            state->stop(false);
+        }).detach();
+    } catch (...) {
+        io->stop(true);
+        throw;
+    }
+}
+Session::~Session() { io->stop(true); }
+void Session::send(std::string bytes) {
+    if (bytes.empty()) return;
+    std::lock_guard lock(io->mutex);
+    if (!io->stopping) {
+        io->writes += bytes;
+        io->changed.notify_all();
+    }
+}
+void Session::resize(int columns, int rows) {
+    std::lock_guard lock(io->mutex);
+    io->dimensions = COORD{SHORT(columns),SHORT(rows)};
+    io->changed.notify_all();
+}
+Output Session::read() {
+    std::lock_guard lock(io->mutex);
+    io->notified = false;
+    io->changed.notify_all();
+    return std::exchange(io->pending,{});
+}

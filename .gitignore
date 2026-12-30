@@ -1,0 +1,6 @@
+/build*/
+/out/
+/portable/
+.vs/
+*.user
+*.log

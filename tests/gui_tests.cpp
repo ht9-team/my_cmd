@@ -307,6 +307,37 @@ static void preview(App& app,const wchar_t* exe) {
     capture(app.window,"search.bmp");
     app.send(WM_COMMAND,DismissSearch);
     MoveWindow(app.window,10,10,1120,735,TRUE);
+    auto dialog=[&](unsigned id,int child) {
+        PostMessageW(app.window,WM_COMMAND,id,0);
+        HWND dlg=nullptr;
+        app.wait([&]{
+            dlg=GetWindow(app.window,GW_ENABLEDPOPUP);
+            return dlg && dlg!=app.window && IsWindowVisible(dlg) && GetDlgItem(dlg,child);
+        },"Native settings or command dialog");
+        return dlg;
+    };
+    auto preferences=dialog(Preferences,IDC_HISTORY);
+    capture(preferences,"preferences.bmp");
+    SendDlgItemMessageW(preferences,IDC_HISTORY,WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"6543"));
+    SendDlgItemMessageW(preferences,IDC_LETTER,CB_SETCURSEL,'P'-'A'+1,0);
+    SendMessageW(preferences,WM_COMMAND,MAKEWPARAM(IDC_LETTER,CBN_SELCHANGE),0);
+    PostMessageW(preferences,WM_COMMAND,IDOK,0);
+    app.wait([&]{return !IsWindow(preferences);},"Native preferences save");
+    auto palette=dialog(CommandPalette,IDC_QUERY);
+    capture(palette,"commands.bmp");
+    SendDlgItemMessageW(palette,IDC_QUERY,WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"new_tab"));
+    if (SendDlgItemMessageW(palette,IDC_RESULTS,LB_GETCOUNT,0,0)!=1 ||
+        SendDlgItemMessageW(palette,IDC_RESULTS,LB_GETITEMDATA,0,0)!=NewTab)
+        throw std::runtime_error("Command palette filter");
+    PostMessageW(palette,WM_COMMAND,IDOK,0);
+    app.wait([&]{return app.caption().find(L"[3/3]")!=std::wstring::npos;},"Execute command palette selection");
+    app.send(WM_COMMAND,CloseTab);
+    auto reopened=dialog(Preferences,IDC_HISTORY);
+    if (GetDlgItemInt(reopened,IDC_HISTORY,nullptr,FALSE)!=6543 ||
+        SendDlgItemMessageW(reopened,IDC_LETTER,CB_GETCURSEL,0,0)!='P'-'A'+1)
+        throw std::runtime_error("Settings or shortcut not remembered");
+    PostMessageW(reopened,WM_COMMAND,IDCANCEL,0);
+    app.wait([&]{return !IsWindow(reopened);},"Persisted shortcut swap and history length");
     app.send(WM_COMMAND,ShowThemes);
     if (capture(app.window,"themes.bmp",3,3)!=0x111823) throw std::runtime_error("Missing theme gallery");
     auto press=[&](int vk){

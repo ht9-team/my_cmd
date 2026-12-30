@@ -1,5 +1,6 @@
 #include "actions.hpp"
 #include "connect.hpp"
+#include "preferences.hpp"
 #include "chrome.hpp"
 #include "gallery.hpp"
 #include "browser.hpp"
@@ -793,11 +794,11 @@ class Window {
             std::wstring status=feedback.empty()?saveError:feedback;
             if (status.empty() && !p.pendingDirectory.empty()) status=L"待重试目录 · "+p.pendingDirectory.wstring();
             if (status.empty()) {
-                if (auto b=chrome.hit(chrome.pointerX,chrome.pointerY)) status=b->hint;
+                if (auto b=chrome.hit(chrome.pointerX,chrome.pointerY)) status=b->hint+settings.keys.label(b->action,L"    ");
                 else if (dragging) status=L"Resize pane";
                 else if (!p.session) status=L"Exited    Enter to close";
                 else if (p.screen.offset()) status=L"Scrollback    "+std::to_wstring(p.screen.offset())+L" / "+std::to_wstring(p.screen.historySize());
-                else if (p.selection) status=L"Selection    Ctrl+Shift+C";
+                else if (p.selection) status=L"Selection"+settings.keys.label(Copy,L"    ");
                 else if (p.remote) status=p.label;
                 else status=L"Local    /    "+p.label;
             }
@@ -882,6 +883,17 @@ class Window {
                 if (finding) runSearch();
                 notice(L"Scrollback cleared");
                 break;
+            case CommandPalette: {
+                auto chosen=showCommands(hwnd,settings.keys);
+                if (chosen && IsWindow(hwnd)) action(chosen);
+                break;
+            }
+            case Preferences: {
+                auto initial=settings;
+                initial.size=initialSize;
+                if (showPreferences(hwnd,initial) && IsWindow(hwnd)) action(ReloadSettings);
+                break;
+            }
             case OpenSettings: {
                 auto path=appDirectory()/L"settings.toml";
                 createSettingsIfMissing(path);
@@ -968,39 +980,45 @@ class Window {
     }
     void menu(int x,int y) {
         auto popup=CreatePopupMenu();
-        auto add=[&](unsigned id,const wchar_t* name) { AppendMenuW(popup,MF_STRING,id,name); };
+        auto add=[&](unsigned id,const wchar_t* name) {
+            auto label=std::wstring(name)+settings.keys.label(id);
+            AppendMenuW(popup,MF_STRING,id,label.c_str());
+        };
+        add(CommandPalette,L"命令面板…");
+        add(Preferences,L"图形设置…\tCtrl+,");
+        AppendMenuW(popup,MF_SEPARATOR,0,nullptr);
         add(Cmd,L"命令提示符");
         add(PowerShell,L"Windows PowerShell");
         add(Pwsh,L"PowerShell 7 (pwsh)");
         add(Wsl,L"WSL");
         AppendMenuW(popup,MF_SEPARATOR,0,nullptr);
-        add(Ssh,L"SSH 连接…\tCtrl+Shift+S");
+        add(Ssh,L"SSH 连接…");
         add(Sftp,L"SFTP 连接…");
         for (size_t i=0;i<settings.profiles.size();++i)
             add(ProfileBase+unsigned(i),settings.profiles[i].label().c_str());
         AppendMenuW(popup,MF_SEPARATOR,0,nullptr);
-        add(NewTab,L"新建标签页\tCtrl+Shift+T");
-        add(Right,L"向右分屏\tCtrl+Shift+D");
-        add(Below,L"向下分屏\tCtrl+Shift+E");
-        add(NextPane,L"切换窗格\tCtrl+Shift+P");
-        add(ClosePane,L"关闭窗格\tCtrl+Shift+W");
+        add(NewTab,L"新建标签页");
+        add(Right,L"向右分屏");
+        add(Below,L"向下分屏");
+        add(NextPane,L"切换窗格");
+        add(ClosePane,L"关闭窗格");
         AppendMenuW(popup,MF_SEPARATOR,0,nullptr);
-        add(Browse,L"浏览当前目录\tCtrl+Shift+B");
+        add(Browse,L"浏览当前目录");
         add(PickPreview,settings.ctrlOPreview && !active().remote && !active().screen.alternate()?L"打开文件预览…\tCtrl+O":L"打开文件预览…");
-        add(SearchBuffer,L"搜索历史…\tCtrl+Shift+F");
+        add(SearchBuffer,L"搜索历史…");
         add(ClearHistory,L"清除滚动历史");
-        add(SelectScreen,L"选择当前屏幕\tCtrl+Shift+A");
-        add(Copy,L"复制文字\tCtrl+Shift+C");
+        add(SelectScreen,L"选择当前屏幕");
+        add(Copy,L"复制文字");
         add(CopyLine,L"复制光标所在行");
-        add(Paste,L"粘贴文字或图片\tCtrl+Shift+V");
+        add(Paste,L"粘贴文字或图片");
         add(PasteLine,L"粘贴为单行\tCtrl+Alt+L");
         add(CopyPicture,active().selection?L"复制选区为图片\tCtrl+Alt+C":L"复制窗格为图片\tCtrl+Alt+C");
         add(PasteImage,L"粘贴图片路径\tCtrl+Alt+V");
         AppendMenuW(popup,MF_SEPARATOR,0,nullptr);
         add(ToggleFullscreen,fullscreen?L"退出全屏\tF11":L"全屏\tF11");
-        add(ShowThemes,L"配色方案…\tCtrl+Shift+K");
-        add(OpenSettings,L"编辑设置\tCtrl+,");
-        add(ReloadSettings,L"重新加载设置\tCtrl+Shift+R");
+        add(ShowThemes,L"配色方案…");
+        add(OpenSettings,L"编辑 settings.toml\tCtrl+Shift+,");
+        add(ReloadSettings,L"重新加载设置");
         HMENU system=CreatePopupMenu();
         AppendMenuW(system,MF_STRING,SaveWorkspace,L"另存全部窗口为工作区…\tCtrl+Alt+W");
         AppendMenuW(system,MF_STRING,OpenWorkspace,L"在新窗口打开工作区…\tCtrl+Alt+O");
@@ -1038,7 +1056,7 @@ class Window {
             !active().remote && !active().screen.alternate()) { action(PickPreview); return true; }
         if (gallery.open) {
             if (alt && vk==VK_F4) return false;
-            if (ctrl && shift && vk=='K') finishGallery(false);
+            if (ctrl && shift && settings.keys.action(vk)==ShowThemes) finishGallery(false);
             else galleryKey(vk,shift);
             return true;
         }
@@ -1060,7 +1078,7 @@ class Window {
         if (vk==VK_F11 && !alt && !ctrl && !shift) { toggleFullscreen(); return true; }
         if (alt && !ctrl && vk>=VK_LEFT && vk<=VK_DOWN) { arrow(vk,shift); return true; }
         if (ctrl && !alt) {
-            if (vk==VK_OEM_COMMA) { action(OpenSettings); return true; }
+            if (vk==VK_OEM_COMMA) { action(shift?OpenSettings:Preferences); return true; }
             if (vk>='1' && vk<='9' && vk-'1'<tabs.size()) { focus(vk-'1'); return true; }
             if (vk==VK_TAB) {
                 focus((current+(shift?tabs.size()-1:1))%tabs.size());
@@ -1070,22 +1088,8 @@ class Window {
             if (vk==VK_OEM_MINUS || vk==VK_SUBTRACT) { zoom(-1); return true; }
             if (vk=='0') { zoom(0); return true; }
             if (shift) {
-                switch (vk) {
-                case VK_SPACE: menu(12,int(renderer.bar)); return true;
-                case 'B': action(Browse); return true;
-                case 'K': action(ShowThemes); return true;
-                case 'F': action(SearchBuffer); return true;
-                case 'R': action(ReloadSettings); return true;
-                case 'S': action(Ssh); return true;
-                case 'T': action(NewTab); return true;
-                case 'D': action(Right); return true;
-                case 'E': action(Below); return true;
-                case 'P': action(NextPane); return true;
-                case 'W': action(ClosePane); return true;
-                case 'A': action(SelectScreen); return true;
-                case 'C': action(Copy); return true;
-                case 'V': action(Paste); return true;
-                }
+                if (vk==VK_SPACE) { menu(12,int(renderer.bar)); return true; }
+                if (auto id=settings.keys.action(vk)) { action(id); return true; }
             }
             if (vk==VK_INSERT) { copy(); return true; }
         }
@@ -1533,7 +1537,7 @@ public:
                     action(CopyPicture); continue;
                 }
                 if (msg.wParam=='C' && pressed(VK_MENU) && !pressed(VK_CONTROL)) { action(ToggleCase); continue; }
-                if (msg.wParam=='C' && pressed(VK_CONTROL) && pressed(VK_SHIFT)) { copy(); continue; }
+                if (settings.keys.action(unsigned(msg.wParam))==Copy && pressed(VK_CONTROL) && pressed(VK_SHIFT)) { copy(); continue; }
                 if (msg.wParam=='A' && pressed(VK_CONTROL)) { SendMessageW(searchEdit,EM_SETSEL,0,-1); continue; }
             }
             if (msg.hwnd==hwnd && (msg.message==WM_KEYDOWN || msg.message==WM_SYSKEYDOWN) &&

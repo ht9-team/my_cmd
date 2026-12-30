@@ -139,6 +139,35 @@ static void colorSchemes(const std::filesystem::path& path) {
     CHECK(loadSettings(path).ansi==themes[2].ansi);
     std::filesystem::remove(path);
 }
+static void preferences(const std::filesystem::path& path) {
+    const std::string tail="# 保留连接\r\n[[remote]]\r\nname='Work'\r\nhost='example.org'\r\n";
+    std::ofstream(path,std::ios::binary)<<"\xef\xbb\xbf"<<"font_size = 17  # size\r\n"<<tail;
+    auto before=loadSettings(path);
+    auto updated=before;
+    updated.size=20;
+    updated.ctrlOPreview=false;
+    updated.copyOnSelect=true;
+    updated.font=L"Consolas";
+    updated.shell=L"\"C:\\Program Files\\It's me\\pwsh.exe\" -NoLogo";
+    updated.defaultWorkspace=L"C:\\开发\\默认.toml";
+    std::swap(updated.keys.letters[0],updated.keys.letters[5]);
+    updated.keys.letters[1]=0;
+    savePreferences(path,before,updated);
+    auto actual=loadSettings(path);
+    CHECK(actual.profiles.size()==1 && actual.size==20 && actual.font==updated.font);
+    CHECK(actual.shell==updated.shell && actual.defaultWorkspace==updated.defaultWorkspace);
+    CHECK(actual.copyOnSelect && !actual.ctrlOPreview);
+    CHECK(actual.keys.action('P')==CommandPalette && actual.keys.action('J')==NextPane && !actual.keys.action('T'));
+    std::ifstream in(path,std::ios::binary);
+    std::string text(std::istreambuf_iterator<char>(in),{});
+    CHECK(text.starts_with("\xef\xbb\xbf") && text.ends_with(tail) && text.find("20  # size")!=text.npos);
+    in.close();
+    updated.keys.letters[1]=L'P';
+    bool rejected=false;
+    try { savePreferences(path,actual,updated); } catch (const std::exception&) { rejected=true; }
+    CHECK(rejected && !loadSettings(path).keys.action('T'));
+    std::filesystem::remove(path);
+}
 static void documents(const std::filesystem::path& path) {
     std::ofstream(path,std::ios::binary)<<"\xef\xbb\xbf# 中文标题\n\n**Hello** ~~gone~~\n\n- [x] done\n\n"
         "| Name | Value |\n| --- | --- |\n| x | 42 |\n\n~~~cpp\nint main();\n~~~\n";
@@ -275,6 +304,7 @@ int wmain(int argc,wchar_t** argv) {
         CHECK(rejected);
         connections(path);
         colorSchemes(path);
+        preferences(path);
         documents(path);
         parser();
         history();

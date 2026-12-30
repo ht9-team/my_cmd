@@ -26,11 +26,11 @@ void Chrome::layout(const Renderer& r,float width,size_t current,size_t total,bo
         right=left-4*s;
     } else {
         button(right-=unit,ShowMenu,Icon::Dots,L"更多操作");
-        if (width>=690*s) button(right-=unit,Browse,Icon::Folder,L"浏览当前目录    Ctrl+Shift+B");
-        if (width>=650*s) button(right-=unit,ShowThemes,Icon::Palette,L"配色方案    Ctrl+Shift+K");
-        if (width>=440*s) button(right-=unit,SearchBuffer,Icon::Search,L"搜索此窗格    Ctrl+Shift+F");
-        if (width>=500*s) button(right-=unit,Right,Icon::Split,L"向右分屏    Ctrl+Shift+D");
-        if (width>=575*s) button(right-=72*s,Ssh,Icon::Link,L"SSH / SFTP    Ctrl+Shift+S",68*s);
+        if (width>=690*s) button(right-=unit,Browse,Icon::Folder,L"浏览当前目录");
+        if (width>=650*s) button(right-=unit,ShowThemes,Icon::Palette,L"配色方案");
+        if (width>=440*s) button(right-=unit,SearchBuffer,Icon::Search,L"搜索此窗格");
+        if (width>=500*s) button(right-=unit,Right,Icon::Split,L"向右分屏");
+        if (width>=575*s) button(right-=72*s,Ssh,Icon::Link,L"SSH / SFTP",68*s);
         right-=2*unit+8*s;
     }
     float available=right-tabStart;
@@ -43,7 +43,7 @@ void Chrome::layout(const Renderer& r,float width,size_t current,size_t total,bo
     } else tabWidth=0;
     if (!search) {
         float x=tabStart+count*tabWidth+3*s;
-        button(x,NewTab,Icon::Plus,L"新建标签页    Ctrl+Shift+T");
+        button(x,NewTab,Icon::Plus,L"新建标签页");
         button(x+unit,ShowMenu,Icon::Down,L"配置和连接");
     }
 }

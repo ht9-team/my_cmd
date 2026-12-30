@@ -8,6 +8,11 @@ implemented 表示实现已入库，验收结果以对应提交的 Windows CI �
 
 ## Current Capabilities
 
+### 图形设置、命令面板和快捷键 · implemented
+- src/preferences.cpp 和 src/app.rc 提供原生对话框。命令面板可按中文名称或英文标识筛选。src/shortcuts.hpp 维护 14 项 Ctrl+Shift 字母绑定，菜单与终端共用配置。
+- src/settings.cpp 按字段更新 TOML，保留注释和连接定义。替换文件前重读并检查范围与按键冲突。写权限不足时保留旧文件，其他窗口需要主动重载。
+- tests/core_tests.cpp 检查特殊字符、注释和快捷键冲突，tests/gui_tests.cpp 驱动原生设置与命令筛选并截图。
+
 ### 命名工作区与撤销关闭 · implemented
 - src/workspace.cpp 将正在运行且已保存的窗口汇总到单个 TOML，读写校验限制在 32 个窗口、256 个窗格和 8 MiB 内。由 src/main.cpp 提供原生文件选择器、命令行导入导出、默认工作区和 10 个关闭标签的内存历史。
 - 打开工作区保留现有进程。新的本地终端沿用快照恢复规则，远程连接和任意命令均不重放。已移动的路径需手动重试。
@@ -70,7 +75,7 @@ implemented 表示实现已入库，验收结果以对应提交的 Windows CI �
 - 风险与后续：继续验证变更 DPI 时的编辑框及超长逻辑行。终端逻辑区和备用屏幕分离，重排不会改变全屏程序的字符网格规则。
 
 ## Planned Features
-- planned · 后续依次推进图形化设置与命令面板、渲染性能和长期稳定性测试。
+- planned · 后续推进渲染性能和长期稳定性测试。
 - deferred · 图片协议和复杂字形簇需要独立的布局与资源管理测试。
 
 ## Technical Principles
@@ -80,6 +85,7 @@ GUI、会话和终端核心均使用 C++20，系统 API 提供窗口、输入、
 Windows x64 构建及核心、GUI 集成测试在 GitHub Actions 执行。Windows 便携程序只需 my_cmd.exe，配置模板和许可证内嵌。发布时另附 Linux x64 musl 命令行客户端、两平台 UPX 版和 SHA-256 清单。
 
 ## Change Log
+- 2026-12-30 v0.8.0 加入图形设置、命令面板、快捷键冲突处理和按字段写回。
 - 2026-12-30 v0.7.0 增加命名工作区、默认启动项、跨窗口导出和撤销关闭标签。
 - 2026-12-30 v0.6.0 接入后台文件浏览、图片缓存、分页阅读和语法高亮。
 - 2026-12-30 v0.5.1 增加会话备份、离线目录重试、事务式系统注册及 Markdown 位图复用。

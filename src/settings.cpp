@@ -7,6 +7,7 @@
 #include <charconv>
 #include <fstream>
 #include <stdexcept>
+#include <sstream>
 
 std::wstring wide(std::string_view text) {
     if (text.empty()) return {};
@@ -21,6 +22,15 @@ std::string utf8(std::wstring_view text) {
     std::string result(n, '\0');
     WideCharToMultiByte(CP_UTF8, 0, text.data(), int(text.size()), result.data(), n, nullptr, nullptr);
     return result;
+}
+void Shortcuts::validate() const {
+    bool used[26]{};
+    for (auto c:letters) {
+        if (!c) continue;
+        if (c<L'A' || c>L'Z' || used[c-L'A'])
+            throw std::runtime_error("快捷键需要使用不同的 A 到 Z 字母，留空可取消绑定");
+        used[c-L'A']=true;
+    }
 }
 Settings loadSettings(const std::filesystem::path& path) {
     Settings result;
@@ -52,6 +62,16 @@ Settings loadSettings(const std::filesystem::path& path) {
         throw std::runtime_error(std::string("Expected #RRGGBB for ") + key);
     };
     std::string shell, font = utf8(result.font);
+    for (size_t i=0;i<std::size(bindings);++i) {
+        std::string name=std::string("key_")+bindings[i].key;
+        if (!config.contains(name)) continue;
+        std::string value;
+        read(name.c_str(),value);
+        if (value.size()>1) throw std::runtime_error("快捷键必须为单个字母或空字符串");
+        if (!value.empty() && value[0]>='a' && value[0]<='z') value[0]-='a'-'A';
+        result.keys.letters[i]=value.empty()?0:wchar_t(value[0]);
+    }
+    result.keys.validate();
     read("shell", shell);
     read("font", font);
     result.shell = wide(shell);
@@ -107,7 +127,9 @@ Settings loadSettings(const std::filesystem::path& path) {
 
 // Replace only the TOML value. Keep comments, custom colors, connection
 // profiles and the original line endings intact, including a UTF-8 BOM.
-void saveTheme(const std::filesystem::path& path,const Theme& theme) {
+using Changes=std::vector<std::pair<std::string,std::string>>;
+static void saveValues(const std::filesystem::path& path,const Changes& changes) {
+    if (changes.empty()) return;
     const bool existing=std::filesystem::exists(path);
     std::string source;
     if (existing) {
@@ -118,31 +140,30 @@ void saveTheme(const std::filesystem::path& path,const Theme& theme) {
     } else {
         source=resource(IDR_DEFAULT_SETTINGS);
     }
-    auto table=toml::parse(source);
-    auto literal="'"+utf8(theme.name)+"'";
     const size_t bom=source.starts_with("\xef\xbb\xbf")?3:0;
-    if (auto item=table.get("theme")) {
-        if (!item->is_string()) throw std::runtime_error("Invalid theme setting");
-        auto offset=[&](toml::source_position pos) {
-            size_t i=bom;
-            for (uint32_t n=1;n<pos.line;++n) {
-                auto end=source.find('\n',i);
-                if (end==source.npos) throw std::runtime_error("Invalid TOML source range");
-                i=end+1;
-            }
-            for (uint32_t n=1;n<pos.column && i<source.size();++n) {
-                ++i;
-                while (i<source.size() && (source[i]&0xc0)==0x80) ++i;
-            }
-            return i;
-        };
-        auto start=offset(item->source().begin),end=offset(item->source().end);
-        source.replace(start,end-start,literal);
-    } else {
-        source.insert(bom,"theme = "+literal+(source.find("\r\n")!=source.npos?"\r\n":"\n"));
+    auto offset=[&](toml::source_position pos) {
+        size_t i=bom;
+        for (uint32_t n=1;n<pos.line;++n) {
+            auto end=source.find('\n',i);
+            if (end==source.npos) throw std::runtime_error("Invalid TOML source range");
+            i=end+1;
+        }
+        for (uint32_t n=1;n<pos.column && i<source.size();++n) {
+            ++i;
+            while (i<source.size() && (source[i]&0xc0)==0x80) ++i;
+        }
+        return i;
+    };
+    for (const auto& [name,literal]:changes) {
+        auto table=toml::parse(source);
+        if (auto item=table.get(name)) {
+            auto start=offset(item->source().begin),end=offset(item->source().end);
+            source.replace(start,end-start,literal);
+        } else {
+            source.insert(bom,name+" = "+literal+(source.find("\r\n")!=source.npos?"\r\n":"\n"));
+        }
     }
-    if (toml::parse(source)["theme"].value_or(std::string{})!=utf8(theme.name))
-        throw std::runtime_error("Cannot update theme");
+    (void)toml::parse(source);
     auto temp=path;
     temp+=L"."+std::to_wstring(GetCurrentProcessId())+L"."+std::to_wstring(GetTickCount64())+L".tmp";
     HANDLE h=CreateFileW(temp.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
@@ -151,8 +172,46 @@ void saveTheme(const std::filesystem::path& path,const Theme& theme) {
     bool ok=source.size()<=MAXDWORD && WriteFile(h,source.data(),DWORD(source.size()),&n,nullptr)
         && n==source.size() && FlushFileBuffers(h);
     CloseHandle(h);
+    if (ok) {
+        try { (void)loadSettings(temp); }
+        catch (...) { DeleteFileW(temp.c_str()); throw; }
+    }
     if (!ok || !MoveFileExW(temp.c_str(),path.c_str(),MOVEFILE_WRITE_THROUGH|(existing?MOVEFILE_REPLACE_EXISTING:0))) {
         DeleteFileW(temp.c_str());
         throw std::runtime_error("Cannot save settings.toml");
     }
+}
+
+static std::string quotedValue(std::wstring_view value) {
+    std::ostringstream text;
+    text<<toml::value{utf8(value)};
+    return text.str();
+}
+void saveTheme(const std::filesystem::path& path,const Theme& theme) {
+    saveValues(path,{{"theme",quotedValue(theme.name)}});
+}
+void savePreferences(const std::filesystem::path& path,const Settings& before,const Settings& updated) {
+    Changes changes;
+    auto string=[&](std::string name,const std::wstring& a,const std::wstring& b) {
+        if (a!=b) changes.emplace_back(std::move(name),quotedValue(b));
+    };
+    auto flag=[&](const char* name,bool a,bool b) {
+        if (a!=b) changes.emplace_back(name,b?"true":"false");
+    };
+    if (updated.size!=before.size) changes.emplace_back("font_size",std::to_string(updated.size));
+    if (updated.history!=before.history) changes.emplace_back("scrollback",std::to_string(updated.history));
+    string("font",before.font,updated.font);
+    string("shell",before.shell,updated.shell);
+    string("default_workspace",before.defaultWorkspace.wstring(),updated.defaultWorkspace.wstring());
+    flag("restore_sessions",before.restoreSessions,updated.restoreSessions);
+    flag("copy_on_select",before.copyOnSelect,updated.copyOnSelect);
+    flag("ctrl_o_preview",before.ctrlOPreview,updated.ctrlOPreview);
+    flag("ctrl_v_paste",before.ctrlVPaste,updated.ctrlVPaste);
+    updated.keys.validate();
+    for (size_t i=0;i<std::size(bindings);++i) {
+        auto c=updated.keys.letters[i];
+        if (c!=before.keys.letters[i])
+            changes.emplace_back(std::string("key_")+bindings[i].key,quotedValue(c?std::wstring(1,c):L""));
+    }
+    saveValues(path,changes);
 }

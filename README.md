@@ -139,7 +139,9 @@ Markdown 使用 MD4C 的 GitHub 方言。独立成段的[本地插图](docs/embe
 | Ctrl+Shift+F | 在当前窗格搜索历史 |
 | Alt+方向键 | 切换到相邻窗格 |
 | Alt+Shift+方向键 | 调整分屏比例，也可拖动分隔条，双击恢复均分 |
-| Ctrl+, / Ctrl+Shift+R | 编辑 / 重新加载配置 |
+| Ctrl+, / Ctrl+Shift+, | 打开图形设置 / 编辑 settings.toml |
+| Ctrl+Shift+J | 打开命令面板 |
+| Ctrl+Shift+R | 重新加载设置 |
 | F11 | 切换全屏 |
 | Ctrl+Shift+D / Ctrl+Shift+E | 向右 / 向下分屏 |
 | Ctrl+Shift+P | 循环切换窗格，也可直接点击 |
@@ -153,7 +155,18 @@ Markdown 使用 MD4C 的 GitHub 方言。独立成段的[本地插图](docs/embe
 
 ## 配置
 
-首次启动使用内置默认值。按 `Ctrl+,` 可在 EXE 同目录创建并编辑 [settings.toml](settings.toml)，已有文件会原样打开。创建配置时所在目录需要可写。保存后按 `Ctrl+Shift+R`。主题、字体和复制设置即时生效，默认命令和历史容量在新窗格生效。设置 copy_on_select = true 后选中文字会自动复制。配置中的 shell 可以启动程序，仅使用可信配置。优先使用等宽字体，找不到指定字体时回退到 Consolas。历史行数按窗格分别计算。
+首次启动使用内置默认值。按 **Ctrl+,** 打开图形设置，可调整字体、字号、历史行数、默认命令、默认工作区、会话恢复、复制粘贴和预览快捷键。点“保存”只写入修改的字段，并在当前窗口立即重载。其他窗口可手动重载。
+
+**Ctrl+Shift+J** 打开命令面板，输入中文名称或英文标识（如 `new_tab`、`workspace`、`ssh`）筛选，按 ↑ / ↓ 选择，Enter 执行，Esc 取消。图形设置中可以重设 14 个 Ctrl+Shift 字母快捷键。选择已经使用的字母会交换两个绑定，也可以关闭单项或全部重置。默认 Ctrl+Shift+P 仍然切换窗格。
+
+也可在 TOML 顶部修改快捷键。例如以下两行把命令面板改为 Ctrl+Shift+P，把切换窗格改为 Ctrl+Shift+J。字母不能重复，空字符串取消绑定。
+
+```toml
+key_palette = 'P'
+key_next_pane = 'J'
+```
+
+按 **Ctrl+Shift+,** 可在 EXE 同目录创建并编辑 [settings.toml](settings.toml)，已有文件会原样打开。创建配置时所在目录需要可写。保存后按 `Ctrl+Shift+R`。主题、字体和复制设置即时生效，默认命令和历史容量在新窗格生效。设置 copy_on_select = true 后选中文字会自动复制。配置中的 shell 可以启动程序，仅使用可信配置。优先使用等宽字体，找不到指定字体时回退到 Consolas。历史行数按窗格分别计算。
 
 ## 构建与验证
 

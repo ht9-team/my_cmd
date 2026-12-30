@@ -29,8 +29,8 @@ END
 
 IDI_MYCMD ICON "my_cmd.ico"
 1 VERSIONINFO
-FILEVERSION 0,6,0,0
-PRODUCTVERSION 0,6,0,0
+FILEVERSION 0,7,0,0
+PRODUCTVERSION 0,7,0,0
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0
 FILEOS 0x40004L
@@ -41,11 +41,11 @@ BEGIN
     BLOCK "040904B0"
     BEGIN
       VALUE "FileDescription", "My Cmd terminal for Windows\0"
-      VALUE "FileVersion", "0.6.0\0"
+      VALUE "FileVersion", "0.7.0\0"
       VALUE "InternalName", "my_cmd\0"
       VALUE "OriginalFilename", "my_cmd.exe\0"
       VALUE "ProductName", "My Cmd\0"
-      VALUE "ProductVersion", "0.6.0\0"
+      VALUE "ProductVersion", "0.7.0\0"
     END
   END
   BLOCK "VarFileInfo"

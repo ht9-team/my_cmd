@@ -404,6 +404,7 @@ static void checkWorkspace(const wchar_t* exe) {
     namespace fs=std::filesystem;
     auto root=fs::temp_directory_path()/("My Cmd restore "+std::to_string(GetCurrentProcessId()));
     if (!fs::create_directory(root)) throw std::runtime_error("Cannot isolate session test");
+    auto named=root/L"开发 工作区.toml";
     auto one=root/L"first",two=root/L"第二个 目录",three=root/L"third",four=root/L"fourth";
     for (auto& path:{one,two,three,four}) fs::create_directory(path);
     if (!SetEnvironmentVariableW(L"LOCALAPPDATA",root.c_str())) throw std::runtime_error("Cannot set test environment");
@@ -423,6 +424,21 @@ static void checkWorkspace(const wchar_t* exe) {
         b.type(L"title OTHER");
         b.wait([&]{return b.caption().find(L"OTHER")!=std::wstring::npos;},"Separate My Cmd window");
         a.send(WM_COMMAND,SaveAll);
+        auto captureWorkspace=[&](bool success) {
+            std::wstring command=L"\""+std::wstring(exe)+L"\" --export-workspace \""+named.wstring()+L"\"";
+            STARTUPINFOW si{sizeof(si)};
+            PROCESS_INFORMATION pi{};
+            if (!CreateProcessW(exe,command.data(),nullptr,nullptr,FALSE,0,nullptr,nullptr,&si,&pi))
+                throw std::runtime_error("Launch workspace exporter");
+            CloseHandle(pi.hThread);
+            DWORD code=2;
+            bool done=WaitForSingleObject(pi.hProcess,8000)==WAIT_OBJECT_0 && GetExitCodeProcess(pi.hProcess,&code);
+            CloseHandle(pi.hProcess);
+            if (!done || code!=(success?0u:1u)) throw std::runtime_error("Workspace export or overwrite guard");
+        };
+        captureWorkspace(true);
+        captureWorkspace(false);
+        if (!fs::is_regular_file(named)) throw std::runtime_error("Missing named workspace");
         a.send(WM_QUERYENDSESSION,0);
         b.send(WM_CLOSE,0);
         if (WaitForSingleObject(b.pi.hProcess,5000)!=WAIT_OBJECT_0) throw std::runtime_error("Window close");
@@ -447,7 +463,7 @@ static void checkWorkspace(const wchar_t* exe) {
     App restored;
     restored.launch(exe,L"");
     std::vector<HWND> windows;
-    restored.wait([&]{
+    auto twoWindows=[&]{
         windows.clear();
         EnumWindows([](HWND h,LPARAM data)->BOOL {
             wchar_t name[64]{};
@@ -456,7 +472,8 @@ static void checkWorkspace(const wchar_t* exe) {
             return TRUE;
         },reinterpret_cast<LPARAM>(&windows));
         return windows.size()==2;
-    },"Both processes restored on first normal launch");
+    };
+    restored.wait(twoWindows,"Both processes restored on first normal launch");
     auto check=[&](App& a,const fs::path& expected) {
         a.type(L"echo ok>restored.txt");
         a.wait([&]{return fs::exists(expected/L"restored.txt");},"Restored shell writes in its own working directory");
@@ -473,6 +490,12 @@ static void checkWorkspace(const wchar_t* exe) {
             check(view,two);
             view.send(WM_COMMAND,CloseTab);
             check(view,one);
+            view.send(WM_COMMAND,ReopenTab);
+            view.wait([&]{return view.caption().find(L"[2/2]")!=std::wstring::npos &&
+                                  view.caption().find(L"(2)")!=std::wstring::npos;},"Undo closed split tab");
+            fs::remove(two/L"restored.txt");
+            check(view,two);
+            view.send(WM_COMMAND,CloseTab);
         } else check(view,four);
     }
     if (!foundSplit) throw std::runtime_error("Missing tab or split layout");
@@ -481,6 +504,37 @@ static void checkWorkspace(const wchar_t* exe) {
     if (WaitForSingleObject(restored.pi.hProcess,5000)!=WAIT_OBJECT_0) throw std::runtime_error("Restore shutdown");
     for (int i=0;i<100 && !fs::is_empty(sessions);++i) Sleep(50);
     if (!fs::is_empty(sessions)) throw std::runtime_error("Explicitly closed tabs should not reopen");
+    auto openSet=[&](const wchar_t* program,const std::wstring& args) {
+        for (auto& dir:{one,two,three,four}) fs::remove(dir/L"restored.txt");
+        App resumed;
+        resumed.launch(program,args);
+        resumed.wait(twoWindows,"Named workspace launches both windows");
+        int split=0;
+        for (auto h:windows) {
+            App view;
+            view.window=h;
+            if (view.caption().find(L"[2/2]")!=std::wstring::npos) {
+                ++split;
+                check(view,three);
+                view.send(WM_COMMAND,NextPane);
+                check(view,two);
+                view.send(WM_COMMAND,CloseTab);
+                check(view,one);
+            } else check(view,four);
+            view.send(WM_COMMAND,CloseTab);
+        }
+        resumed.window=nullptr;
+        if (split!=1 || WaitForSingleObject(resumed.pi.hProcess,5000)!=WAIT_OBJECT_0)
+            throw std::runtime_error("Named workspace state");
+        for (int i=0;i<100 && !fs::is_empty(sessions);++i) Sleep(50);
+        if (!fs::is_empty(sessions)) throw std::runtime_error("Named workspace cleanup");
+    };
+    openSet(exe,L"--workspace \""+named.wstring()+L"\"");
+    auto configured=root/L"configured.exe";
+    fs::copy_file(exe,configured);
+    std::ofstream(root/L"settings.toml",std::ios::binary)<<"default_workspace = '开发 工作区.toml'\n";
+    openSet(configured.c_str(),L"");
+    std::cout<<"Two-window export, existing-file protection, explicit and default workspace OK\n";
     {
         auto missing=root/L"removed";
         fs::create_directory(missing);

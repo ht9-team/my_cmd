@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(my_cmd VERSION 0.6.0 LANGUAGES C CXX RC)
+project(my_cmd VERSION 0.7.0 LANGUAGES C CXX RC)
 if(NOT WIN32 OR NOT MSVC)
   message(FATAL_ERROR "Use the Windows MSVC toolchain.")
 endif()

@@ -6,6 +6,9 @@
 #include "clipboard.hpp"
 #include "dialogs.h"
 #include <shellapi.h>
+#include <commdlg.h>
+#include <algorithm>
+#include <deque>
 #include <objbase.h>
 #include "keys.hpp"
 #include "renderer.hpp"
@@ -168,11 +171,45 @@ struct Tab {
 constexpr wchar_t ClassName[] = L"MyCmdWindow";
 bool pressed(int key) { return (GetKeyState(key)&0x8000)!=0; }
 
+struct Totals { size_t saved=0,failed=0; };
+Totals saveOpenWindows() {
+    Totals totals;
+    EnumWindows([](HWND window,LPARAM data)->BOOL {
+        wchar_t name[80]{};
+        if (GetClassNameW(window,name,80) && std::wstring_view(name)==ClassName) {
+            auto& results=*reinterpret_cast<Totals*>(data);
+            DWORD_PTR value=0;
+            if (SendMessageTimeoutW(window,SaveWindowMessage,0,0,SMTO_ABORTIFHUNG,2000,&value) && value)
+                ++results.saved;
+            else ++results.failed;
+        }
+        return TRUE;
+    },reinterpret_cast<LPARAM>(&totals));
+    return totals;
+}
+void captureBundle(const std::filesystem::path& path,bool overwrite) {
+    auto totals=saveOpenWindows();
+    if (totals.failed) throw std::runtime_error("部分窗口未保存，请重试");
+    exportBundle(std::filesystem::absolute(path),totals.saved,overwrite);
+}
+std::filesystem::path fileArgument(std::wstring name) {
+    if (name.size()>=2 && name.front()==L'"' && name.back()==L'"') name=name.substr(1,name.size()-2);
+    if (name.empty() || name.find(L'"')!=name.npos) throw std::runtime_error("请选择工作区文件");
+    return std::filesystem::absolute(name);
+}
+bool anotherWindow(HWND current) {
+    HWND other=nullptr;
+    while ((other=FindWindowExW(nullptr,other,ClassName,nullptr))!=nullptr)
+        if (other!=current) return true;
+    return false;
+}
+
 class Window {
     Settings settings;
     Renderer renderer;
     HWND hwnd = nullptr;
     std::vector<Tab> tabs;
+    std::deque<std::vector<SavedNode>> closedTabs;
     size_t current=0;
     UINT_PTR counter=0;
     Rect client, content;
@@ -523,19 +560,31 @@ class Window {
         return false;
     }
     void saveAll() {
-        struct Totals { int saved=0,failed=0; } totals;
-        EnumWindows([](HWND window,LPARAM data)->BOOL {
-            wchar_t name[80]{};
-            if (GetClassNameW(window,name,80) && std::wstring_view(name)==ClassName) {
-                auto& results=*reinterpret_cast<Totals*>(data);
-                DWORD_PTR value=0;
-                if (SendMessageTimeoutW(window,SaveWindowMessage,0,0,SMTO_ABORTIFHUNG,2000,&value) && value)
-                    ++results.saved;
-                else ++results.failed;
-            }
-            return TRUE;
-        },reinterpret_cast<LPARAM>(&totals));
+        auto totals=saveOpenWindows();
         notice(L"已保存 "+std::to_wstring(totals.saved)+L" 个窗口"+(totals.failed?L"  ·  有窗口未保存":L""));
+    }
+    void workspaceDialog(bool save) {
+        auto folder=workspaceFolder();
+        std::wstring name(32768,0);
+        OPENFILENAMEW dialog{sizeof(dialog)};
+        dialog.hwndOwner=hwnd;
+        dialog.lpstrFile=name.data();
+        dialog.nMaxFile=DWORD(name.size());
+        dialog.lpstrFilter=L"My Cmd 工作区 (*.toml)\0*.toml\0";
+        dialog.lpstrDefExt=L"toml";
+        dialog.lpstrInitialDir=folder.c_str();
+        dialog.lpstrTitle=save?L"将全部窗口另存为工作区":L"在新窗口中打开工作区";
+        dialog.Flags=OFN_EXPLORER|OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST|
+            (save?OFN_OVERWRITEPROMPT:OFN_FILEMUSTEXIST);
+        if (!(save?GetSaveFileNameW(&dialog):GetOpenFileNameW(&dialog))) return;
+        if (save) {
+            captureBundle(name.c_str(),true);
+            notice(L"已将全部窗口保存到工作区");
+        } else {
+            auto windows=readBundle(name.c_str());
+            launchBundle(name.c_str(),0,windows.size());
+            notice(L"正在打开工作区，共 "+std::to_wstring(windows.size())+L" 个窗口");
+        }
     }
     Tree rebuild(const std::vector<SavedNode>& nodes,size_t& i,Pane*& selected,bool& fallback) {
         const auto& item=nodes.at(i++);
@@ -631,7 +680,27 @@ class Window {
         *slot=std::make_unique<Node>(std::move(*slot),std::move(child),stacked);
         focus(current,pane);
     }
+    void reopenTab() {
+        if (closedTabs.empty()) return notice(L"没有可恢复的标签");
+        const auto& nodes=closedTabs.back();
+        if (tabs.size()>=MaxTabs || paneCount()+(nodes.size()+1)/2>MaxPanes)
+            return notice(L"标签或分屏数量已达上限");
+        size_t pos=0;
+        bool fallback=false;
+        Pane* selected=nullptr;
+        auto tree=rebuild(nodes,pos,selected,fallback);
+        tabs.push_back({std::move(tree),selected});
+        closedTabs.pop_back();
+        focus(tabs.size()-1);
+        notice(fallback?L"已恢复标签，部分窗格已回退":L"已重新打开标签");
+    }
     void closeTab(size_t index) {
+        if (tabs.size()>1 && !endingSession) {
+            std::vector<SavedNode> nodes;
+            snapshotNode(*tabs[index].root,tabs[index].focus,nodes);
+            closedTabs.push_back(std::move(nodes));
+            if (closedTabs.size()>10) closedTabs.pop_front();
+        }
         dragging=nullptr;
         movingTab.reset();
         tabs.erase(tabs.begin()+index);
@@ -836,6 +905,9 @@ class Window {
             case PickPreview: files(active().cwd(),true); break;
             case BrowseHere: browserAction(Browser::Result::terminal); break;
             case SaveAll: saveAll(); break;
+            case SaveWorkspace: workspaceDialog(true); break;
+            case OpenWorkspace: workspaceDialog(false); break;
+            case ReopenTab: reopenTab(); break;
             case RetryDirectory: {
                 auto& pane=active();
                 auto path=pane.pendingDirectory;
@@ -930,6 +1002,10 @@ class Window {
         add(OpenSettings,L"编辑设置\tCtrl+,");
         add(ReloadSettings,L"重新加载设置\tCtrl+Shift+R");
         HMENU system=CreatePopupMenu();
+        AppendMenuW(system,MF_STRING,SaveWorkspace,L"另存全部窗口为工作区…\tCtrl+Alt+W");
+        AppendMenuW(system,MF_STRING,OpenWorkspace,L"在新窗口打开工作区…\tCtrl+Alt+O");
+        AppendMenuW(system,MF_STRING|(closedTabs.empty()?MF_GRAYED:MF_ENABLED),ReopenTab,L"恢复关闭的标签\tCtrl+Alt+T");
+        AppendMenuW(system,MF_SEPARATOR,0,nullptr);
         AppendMenuW(system,MF_STRING,SaveAll,L"保存全部窗口\tCtrl+Alt+S");
         AppendMenuW(system,MF_STRING,RestoreAll,L"恢复已关闭窗口\tCtrl+Alt+R");
         if (!active().pendingDirectory.empty())
@@ -972,6 +1048,9 @@ class Window {
             if (vk=='L') { action(PasteLine); return true; }
             if (vk=='S') { action(SaveAll); return true; }
             if (vk=='R') { action(RestoreAll); return true; }
+            if (vk=='W') { action(SaveWorkspace); return true; }
+            if (vk=='O') { action(OpenWorkspace); return true; }
+            if (vk=='T') { action(ReopenTab); return true; }
         }
         if (ctrl && !alt && !shift && vk=='V' && settings.ctrlVPaste &&
             !active().remote && !active().screen.alternate()) {
@@ -1388,6 +1467,27 @@ public:
                 notice(L"本次无法自动保存会话");
             }
         }
+        std::filesystem::path bundle;
+        size_t part=0,additional=0;
+        if (command.starts_with(L"--workspace ")) bundle=fileArgument(command.substr(12));
+        else if (command.starts_with(L"--workspace-window ")) {
+            auto rest=command.substr(19);
+            size_t split=0;
+            part=std::stoul(rest,&split);
+            if (split>=rest.size() || rest[split]!=L' ') return 1;
+            bundle=fileArgument(rest.substr(split+1));
+        } else if (normal && saved.tabs.empty() && !settings.defaultWorkspace.empty() && !anotherWindow(hwnd))
+            bundle=settings.defaultWorkspace;
+        if (!bundle.empty()) {
+            try {
+                auto windows=readBundle(bundle);
+                saved=std::move(windows.at(part));
+                if (!command.starts_with(L"--workspace-window ")) additional=windows.size();
+            } catch (const std::exception&) {
+                if (!normal) throw std::runtime_error("无法打开工作区，请检查文件和窗口数量");
+                notice(L"默认工作区不可用，已启动普通终端");
+            }
+        }
         if (viewer) {
             auto path=command.size()>7?command.substr(7):L".";
             if (path.size()>=2 && path.front()==L'"' && path.back()==L'"') path=path.substr(1,path.size()-2);
@@ -1413,9 +1513,13 @@ public:
         if (workspace.enabled()) {
             saveWindow();
             if (settings.restoreSessions) SetTimer(hwnd,4,4000,nullptr);
-            if (id.empty() && (!saved.tabs.empty() || restoring)) {
+            if (bundle.empty() && id.empty() && (!saved.tabs.empty() || restoring)) {
                 try { workspace.reopen(); } catch (const std::exception& e) { notice(wide(e.what())); }
             }
+        }
+        if (additional>1) {
+            try { launchBundle(bundle,1,additional); }
+            catch (const std::exception& e) { notice(wide(e.what())); }
         }
         MSG msg{};
         while (GetMessageW(&msg,nullptr,0,0)>0) {
@@ -1444,6 +1548,10 @@ public:
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR command,int show) {
     try {
         if (auto code=runTool(command)) return *code;
+        if (std::wstring_view(command).starts_with(L"--export-workspace ")) {
+            try { captureBundle(fileArgument(command+19),false); return 0; }
+            catch (const std::exception&) { return 1; }
+        }
         if (std::wstring_view(command)==L"--register" || std::wstring_view(command)==L"--unregister") {
             try { setIntegration(std::wstring_view(command)==L"--register"); return 0; }
             catch (...) { return 1; }

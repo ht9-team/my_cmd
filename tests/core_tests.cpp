@@ -206,6 +206,14 @@ static void snapshots(const std::filesystem::path& root) {
         state.tabs={{SavedNode{}}};
         state.tabs[0][0].directory=root;
         ws.save(state);
+        auto bundle=workspaceFolder()/L"开发.toml";
+        exportBundle(bundle,1,false);
+        auto saved=readBundle(bundle);
+        CHECK(saved.size()==1 && saved[0].tabs.at(0).at(0).directory==root);
+        std::ofstream(bundle)<<"workspace_version = 1\nwindows = []\n";
+        bool badBundle=false;
+        try { (void)readBundle(bundle); } catch (const std::exception&) { badBundle=true; }
+        CHECK(badBundle);
         auto invalid=state;
         invalid.tabs.resize(MaxTabs+1,state.tabs[0]);
         bool rejected=false;

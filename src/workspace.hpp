@@ -40,3 +40,8 @@ public:
 void setIntegration(bool install);
 enum class Integration { absent, partial, installed };
 Integration integrationStatus();
+
+std::filesystem::path workspaceFolder();
+std::vector<Snapshot> readBundle(const std::filesystem::path& path);
+void exportBundle(const std::filesystem::path& path,size_t expected,bool overwrite);
+void launchBundle(const std::filesystem::path& path,size_t begin,size_t end);

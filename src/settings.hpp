@@ -9,6 +9,7 @@
 struct Settings : Theme {
     Settings() : Theme(themes.front()) {}
     std::wstring shell, font = L"Cascadia Mono";
+    std::filesystem::path defaultWorkspace;
     std::vector<Remote> profiles;
     bool copyOnSelect=false;
     int size = 16, history = 5000;

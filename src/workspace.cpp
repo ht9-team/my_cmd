@@ -13,6 +13,7 @@
 
 namespace fs=std::filesystem;
 namespace {
+fs::path localRoot();
 std::string serialize(const Snapshot& state) {
     auto b=state.normal;
     toml::table data{{"version",1},{"current",state.current},{"maximized",state.maximized},
@@ -98,9 +99,9 @@ bool validId(const std::wstring& id) {
     GUID value{};
     return id.size()==38 && id[0]==L'{' && id.back()==L'}' && SUCCEEDED(CLSIDFromString(id.c_str(),&value));
 }
-void launchWindow(const std::wstring& id) {
+void launchWindow(const std::wstring& arguments) {
     auto exe=appExecutable();
-    std::wstring command=L"\""+exe.wstring()+L"\" --resume "+id;
+    std::wstring command=L"\""+exe.wstring()+L"\" "+arguments;
     STARTUPINFOW si{sizeof(si)};
     PROCESS_INFORMATION pi{};
     if (!CreateProcessW(exe.c_str(),command.data(),nullptr,nullptr,FALSE,0,nullptr,nullptr,&si,&pi))
@@ -145,10 +146,7 @@ std::vector<std::wstring> Workspace::inactive(bool onlyIfFirst) const {
     return result;
 }
 bool Workspace::begin(bool resume,const std::wstring& id,Snapshot& saved,bool explicitRestore) {
-    wchar_t local[32768]{};
-    auto n=GetEnvironmentVariableW(L"LOCALAPPDATA",local,32768);
-    if (!n || n>=32768) throw std::runtime_error("无法获取本机用户目录");
-    root=fs::path(local)/L"MyCmd"/L"Sessions";
+    root=localRoot()/L"Sessions";
     fs::create_directories(root);
     if (!id.empty()) {
         if (!claim(id)) return false;
@@ -177,20 +175,27 @@ int Workspace::reopen() const {
     int count=0;
     for (auto& id:inactive(false)) {
         try { (void)load(root/(id+L".toml")); } catch (...) { continue; }
-        launchWindow(id);
+        launchWindow(L"--resume "+id);
         if (++count==32) break;
     }
     return count;
 }
-static void writeAtomic(const fs::path& file,const std::string& text) {
+static void writeAtomic(const fs::path& file,const std::string& text,bool overwrite=true,bool external=false) {
     auto temp=file;
+    if (external) {
+        GUID id{};
+        wchar_t suffix[40]{};
+        if (FAILED(CoCreateGuid(&id)) || !StringFromGUID2(id,suffix,40))
+            throw std::runtime_error("无法创建临时文件");
+        temp+=suffix;
+    }
     temp+=L".tmp";
-    HANDLE f=CreateFileW(temp.c_str(),GENERIC_WRITE,0,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
+    HANDLE f=CreateFileW(temp.c_str(),GENERIC_WRITE,0,nullptr,external?CREATE_NEW:CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
     if (f==INVALID_HANDLE_VALUE) throw std::runtime_error("无法写入窗口记录");
     DWORD n=0;
     bool ok=WriteFile(f,text.data(),DWORD(text.size()),&n,nullptr) && n==text.size() && FlushFileBuffers(f);
     CloseHandle(f);
-    if (!ok || !MoveFileExW(temp.c_str(),file.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)) {
+    if (!ok || !MoveFileExW(temp.c_str(),file.c_str(),(overwrite?MOVEFILE_REPLACE_EXISTING:0)|MOVEFILE_WRITE_THROUGH)) {
         DeleteFileW(temp.c_str());
         throw std::runtime_error("无法保存窗口记录");
     }
@@ -210,6 +215,81 @@ void Workspace::save(const Snapshot& state) {
 void Workspace::discard() {
     if (enabled()) { DeleteFileW(backup(file).c_str()); DeleteFileW(file.c_str()); }
     previous.clear();
+}
+
+namespace {
+constexpr size_t MaxBundle=8*1024*1024,MaxWindows=32;
+fs::path localRoot() {
+    wchar_t local[32768]{};
+    auto n=GetEnvironmentVariableW(L"LOCALAPPDATA",local,32768);
+    if (!n || n>=32768) throw std::runtime_error("无法获取本机用户目录");
+    return fs::path(local)/L"MyCmd";
+}
+std::vector<Snapshot> parseBundle(const toml::table& data) {
+    auto list=data["windows"].as_array();
+    if (data["workspace_version"].value_or(0)!=1 || !list || list->empty() || list->size()>MaxWindows)
+        throw std::runtime_error("工作区格式无效或超过 32 个窗口");
+    std::vector<Snapshot> result;
+    size_t panes=0;
+    for (auto& item:*list) {
+        if (!item.is_table()) throw std::runtime_error("工作区窗口格式无效");
+        auto window=parseSnapshot(*item.as_table());
+        if (serialize(window).size()>MaxBytes) throw std::runtime_error("单个窗口记录超过 2 MiB");
+        for (auto& tab:window.tabs)
+            for (auto& node:tab) if (!node.split && ++panes>MaxPanes)
+                throw std::runtime_error("工作区超过 256 个窗格");
+        result.push_back(std::move(window));
+    }
+    return result;
+}
+}
+fs::path workspaceFolder() {
+    auto path=localRoot()/L"Workspaces";
+    fs::create_directories(path);
+    return path;
+}
+std::vector<Snapshot> readBundle(const fs::path& path) {
+    if (!fs::is_regular_file(path) || fs::file_size(path)>MaxBundle)
+        throw std::runtime_error("工作区文件不可用或超过 8 MiB");
+    std::ifstream input(path,std::ios::binary);
+    if (!input) throw std::runtime_error("无法读取工作区");
+    return parseBundle(toml::parse(input));
+}
+void exportBundle(const fs::path& path,size_t expected,bool overwrite) {
+    if (!expected || expected>MaxWindows) throw std::runtime_error("工作区需要 1 至 32 个窗口");
+    auto sessions=localRoot()/L"Sessions";
+    if (fs::equivalent(path.parent_path(),sessions) || _wcsicmp(path.extension().c_str(),L".toml"))
+        throw std::runtime_error("请在会话目录以外选择 TOML 文件");
+    toml::array list;
+    for (auto& entry:fs::directory_iterator(sessions)) {
+        auto file=entry.path();
+        if (file.extension()!=L".toml" || !validId(file.stem().wstring())) continue;
+        auto lock=file;
+        lock.replace_extension(L".lock");
+        HANDLE f=CreateFileW(lock.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
+                             nullptr,OPEN_EXISTING,0,nullptr);
+        if (f!=INVALID_HANDLE_VALUE) { CloseHandle(f); continue; }
+        if (GetLastError()!=ERROR_SHARING_VIOLATION) continue;
+        auto snapshot=load(file);
+        if (snapshot.recovered) throw std::runtime_error("部分窗口没有可用的最新记录");
+        list.push_back(toml::parse(serialize(snapshot)));
+    }
+    if (list.size()!=expected) throw std::runtime_error("窗口数量已变化，请重试");
+    toml::table data{{"workspace_version",1}};
+    data.insert("windows",std::move(list));
+    (void)parseBundle(data);
+    std::ostringstream out;
+    out<<data;
+    auto text=out.str();
+    if (text.size()>MaxBundle) throw std::runtime_error("工作区超过 8 MiB");
+    writeAtomic(path,text,overwrite,true);
+}
+void launchBundle(const fs::path& path,size_t begin,size_t end) {
+    auto file=fs::absolute(path).wstring();
+    if (file.find(L'"')!=file.npos || begin>end || end>MaxWindows)
+        throw std::runtime_error("工作区路径无效");
+    for (size_t i=begin;i<end;++i)
+        launchWindow(L"--workspace-window "+std::to_wstring(i)+L" \""+file+L"\"");
 }
 
 namespace {

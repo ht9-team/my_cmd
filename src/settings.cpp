@@ -60,6 +60,9 @@ Settings loadSettings(const std::filesystem::path& path) {
     read("ctrl_o_preview",result.ctrlOPreview);
     read("ctrl_v_paste",result.ctrlVPaste);
     read("restore_sessions",result.restoreSessions);
+    std::string workspace;
+    read("default_workspace",workspace);
+    if (!workspace.empty()) result.defaultWorkspace=path.parent_path()/wide(workspace);
     if (config.contains("remote")) {
         auto entries=config["remote"].as_array();
         if (!entries || entries->size()>100) throw std::runtime_error("Expected up to 100 [[remote]] tables");

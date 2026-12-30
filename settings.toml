@@ -9,6 +9,7 @@ theme = 'My Cmd'
 background = '#10151F'
 foreground = '#DAE3EF'
 accent = '#62D6C2'
+default_workspace = ''  # optional TOML file when there is no session to resume
 restore_sessions = true # restore saved windows on first normal launch
 copy_on_select = false
 ctrl_o_preview = true   # local shells only, ignored in full-screen apps

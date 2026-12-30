@@ -18,10 +18,17 @@ struct Cell {
     std::wstring text;
     int width = 1; // 0 denotes the trailing cell of a wide glyph
 };
-using Row = std::vector<Cell>;
+struct Row : std::vector<Cell> {
+    using std::vector<Cell>::vector;
+    bool wrapped=false; // the next physical row belongs to this logical line
+    int used() const;
+};
 struct Point {
     int x = 0, y = 0;
     bool operator==(const Point&) const = default;
+};
+struct Match {
+    Point start, end; // row numbers relative to the first live row, history is negative
 };
 struct Buffer {
     std::deque<Row> rows;
@@ -43,6 +50,10 @@ public:
     int offset() const { return view; }
     void scrollView(int amount) { view = std::clamp(view + amount, 0, historySize()); }
     const Row& row(int y) const;
+    void clearHistory() { history.clear(); view=0; }
+    std::vector<Match> find(std::wstring_view query,bool caseSensitive) const;
+    Match reveal(Match match);
+    Match word(Point pos) const;
     std::wstring selection(Point start, Point end) const;
     bool alternate() const { return alt; }
     bool cursorVisible = true, applicationKeys = false, bracketed = false;
@@ -63,6 +74,7 @@ private:
     Buffer& active() { return alt ? other : normal; }
     const Buffer& active() const { return alt ? other : normal; }
     Cell blank() const { return {style, {}, 1}; }
+    void reflow(int columns,int lines);
     void consume(unsigned char ch);
     void put(uint32_t cp);
     void up(int first, int last, int n);

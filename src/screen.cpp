@@ -49,6 +49,7 @@ void Screen::resize(int columns, int lines) {
     columns = std::max(2, columns);
     lines = std::max(1, lines);
     if (columns == cols && lines == height) return;
+    if (cols && columns!=cols) reflow(columns,lines);
     for (Buffer* b : {&normal, &other}) {
         while (b->at.y >= lines) {
             if (b == &normal) remember(std::move(b->rows.front()));
@@ -61,7 +62,7 @@ void Screen::resize(int columns, int lines) {
             repair(line);
         }
         b->at.x = std::min(b->at.x, columns-1);
-        b->pending = false;
+        if (b==&other || cols==columns) b->pending = false;
     }
     cols = columns;
     height = lines;
@@ -82,8 +83,12 @@ std::wstring Screen::selection(Point a, Point b) const {
         std::wstring part;
         for (int x = left; x <= right; ++x)
             if (line[x].width) part += line[x].text.empty() ? L" " : line[x].text;
-        while (!part.empty() && part.back() == L' ') part.pop_back();
-        if (y > std::max(0,a.y)) text += L"\r\n";
+        while (!line.wrapped && !part.empty() && part.back() == L' ') part.pop_back();
+        if (line.wrapped && right==int(line.size())-1) {
+            int padding=std::max(0,int(line.size())-std::max(left,line.used()));
+            if (padding<=int(part.size())) part.resize(part.size()-padding);
+        }
+        if (y > std::max(0,a.y) && !row(y-1).wrapped) text += L"\r\n";
         text += part;
     }
     return text;
@@ -120,6 +125,7 @@ void Screen::index() {
 void Screen::erase(int y, int x1, int x2) {
     auto& line = active().rows[y];
     if (x1 >= x2) return;
+    if (x2==cols) line.wrapped=false;
     if (x1 && line[x1].width == 0) --x1;
     if (x2 < cols && line[x2].width == 0) ++x2;
     std::fill(line.begin()+x1,line.begin()+x2,blank());
@@ -135,7 +141,7 @@ void Screen::put(uint32_t cp) {
         if (prev >= 0 && line[prev].text.size() < 32) append(line[prev].text,cp);
         return;
     }
-    if (wrap && (b.pending || x+width>cols)) { x=0; index(); }
+    if (wrap && (b.pending || x+width>cols)) { b.rows[y].wrapped=true; x=0; index(); }
     if (x+width > cols) return;
     auto& line = b.rows[y];
     if (insert) {
@@ -152,6 +158,7 @@ void Screen::put(uint32_t cp) {
     cell.width = width;
     if (width == 2) line[x+1] = {style,{},0};
     x += width;
+    if (x==cols) line.wrapped=false;
     b.pending = x == cols && wrap;
     x = std::min(x,cols-1);
 }
@@ -260,7 +267,7 @@ void Screen::dispatch(char command) {
     case 'd': y = std::min(low+n-1,high); break;
     case 'H': case 'f': x = std::min(m-1,cols-1); y = std::min(low+n-1,high); break;
     case 'J':
-        if (p == 3) { history.clear(); view=0; }
+        if (p == 3 && !alt) clearHistory();
         if (p == 0 || p == 2) {
             erase(y,p == 0 ? x : 0,cols);
             for (int j=y+1; j<height; ++j) erase(j,0,cols);

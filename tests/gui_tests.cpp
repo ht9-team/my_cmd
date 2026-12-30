@@ -89,10 +89,13 @@ static bool checkClipboard(HWND expectedOwner,const wchar_t* expected=L"回显�
     bool ok=text && std::wstring(text).find(expected)!=std::wstring::npos;
     if (text) {
         static bool reported=false;
-        if (!ok && !reported) {
+        auto value=std::wstring(text);
+        auto marker=value.find(L"SSH-OK");
+        if (marker!=std::wstring::npos && !ok && !reported && std::wstring(expected).starts_with(L"SSH-OK")) {
             reported=true;
-            std::cerr<<"Screen length "<<std::wcslen(text)<<"; expected ASCII marker present: "
-                     <<(std::wstring(text).find(L"ABC-42")!=std::wstring::npos)<<std::endl;
+            std::cerr<<"SSH response UTF-16:";
+            for (wchar_t ch:value.substr(marker,19)) std::cerr<<" "<<std::hex<<int(ch);
+            std::cerr<<std::dec<<std::endl;
         }
         GlobalUnlock(h);
     }

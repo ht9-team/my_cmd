@@ -18,6 +18,7 @@ async def interactive(process):
         process.exit(1)
         return
     initial = process.term_size[:2]
+    print(f"Remote PTY {initial}", flush=True)
     process.stdout.write("REMOTE-READY\r\n")
     resized = False
     line = ""
@@ -34,6 +35,7 @@ async def interactive(process):
         if ch not in "\r\n":
             line += ch
             continue
+        print(f"Loopback received {ascii(line[:60])}", flush=True)
         if line.strip() == "test-input":
             process.stdout.write("SSH-OK 中文回显\r\n")
         if line.strip() == "finish":
@@ -52,6 +54,8 @@ async def run(*args, expect_ok=True):
         await child.wait()
         raise
     print(output.decode("utf-8", errors="replace"), flush=True)
+    if not expect_ok and b"Host key not in manually configured list" not in output:
+        raise RuntimeError("Did not receive explicit host key rejection")
     if (child.returncode == 0) != expect_ok:
         raise RuntimeError(f"{args[0]} returned {child.returncode}")
 
@@ -77,7 +81,6 @@ async def check(root):
         wrong = asyncssh.generate_private_key("ssh-ed25519").get_fingerprint()
         await run(tools/"plink.exe", "-ssh", *common, wrong, host, expect_ok=False)
         print("Rejected mismatched host key", flush=True)
-        await run(Path("build/Release/gui_tests.exe").resolve(), pkg/"my_cmd.exe", "--remote")
         payload = b"my_cmd transfer check\r\n" * 1024
         (root/"send.txt").write_bytes(payload)
         await run(tools/"pscp.exe", "-sftp", *common, pin, root/"send.txt", host+":/roundtrip.txt")
@@ -87,6 +90,7 @@ async def check(root):
         if (root/"receive.txt").read_bytes()!=payload:
             raise RuntimeError("SFTP payload mismatch")
         print("PSCP upload and PSFTP download match byte for byte", flush=True)
+        await run(Path("build/Release/gui_tests.exe").resolve(), pkg/"my_cmd.exe", "--remote")
 
 
 if __name__ == "__main__":

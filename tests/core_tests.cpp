@@ -58,6 +58,36 @@ static void history() {
     s.feed("\x1b[H\xf0\x28\x8c\x28");
     CHECK(s.row(0)[0].text==L"\ufffd");
 }
+static void wrapAndSearch() {
+    Screen s(6,4,40);
+    s.feed("abcd中文ABCD\r\nend");
+    CHECK(s.selection({0,0},{5,2})==L"abcd中文ABCD\r\nend");
+    CHECK(s.find(L"abcd",false).size()==2);
+    CHECK(s.find(L"abcd",true).size()==1);
+    CHECK(s.find(L"中文A",true).size()==1);
+    CHECK(s.find(L"ABCDend",true).empty());
+    s.resize(4,4);
+    CHECK(s.selection({0,0},{3,3})==L"abcd中文ABCD\r\nend");
+    s.resize(24,4);
+    CHECK(s.selection({0,0},{23,1})==L"abcd中文ABCD\r\nend");
+    CHECK(s.cursor().y==1 && s.cursor().x==3);
+    s.feed("\r\nnew\r\nother\r\nlast");
+    auto hits=s.find(L"中文",true);
+    CHECK(hits.size()==1 && hits[0].start.y<0);
+    auto pick=s.reveal(hits.front());
+    CHECK(s.selection(pick.start,pick.end)==L"中文");
+    auto word=s.word({5,pick.start.y});
+    CHECK(s.selection(word.start,word.end)==L"abcd中文ABCD");
+    s.clearHistory();
+    CHECK(s.find(L"中文",true).empty() && !s.offset());
+    Screen wideEdge(5,3,10);
+    wideEdge.feed("abcd中y");
+    CHECK(wideEdge.selection({0,0},{4,1})==L"abcd中y");
+    wideEdge.resize(7,3);
+    CHECK(wideEdge.selection({0,0},{6,0})==L"abcd中y");
+    wideEdge.feed("x");
+    CHECK(wideEdge.cursor().y==1);
+}
 static void connections(const std::filesystem::path& path) {
     auto host=parseRemote(L"dev@[::1]:2200",false,{});
     CHECK(host.user==L"dev" && host.host==L"::1" && host.port==2200);
@@ -97,6 +127,7 @@ int wmain(int argc,wchar_t** argv) {
         connections(path);
         parser();
         history();
+        wrapAndSearch();
         input();
         std::cout<<"Parser, scrollback, keyboard, clipboard formatting and TOML tests passed\n";
     } catch(const std::exception& e) {

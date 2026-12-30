@@ -13,18 +13,14 @@ std::wstring extension(const fs::path& path) {
     for (auto& c:ext) c=wchar_t(std::towlower(c));
     return ext;
 }
-bool picture(const fs::path& path) {
-    auto ext=extension(path);
-    for (auto s:{L".png",L".jpeg",L".jpg",L".gif",L".bmp",L".tif",L".tiff",L".ico",L".webp",L".jfif"})
-        if (ext==s) return true;
-    return false;
+HRESULT upload(ID2D1RenderTarget* target,const Raster& image,ID2D1Bitmap** out) {
+    auto props=D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED));
+    return target->CreateBitmap(D2D1::SizeU(image.width,image.height),image.pixels.data(),image.width*4,props,out);
 }
 void check(HRESULT result) {
     if (FAILED(result)) throw std::runtime_error("无法解码图片或格式不受支持");
 }
-std::wstring sizeLabel(uintmax_t n) {
-    return n<1024?std::to_wstring(n)+L" B":std::to_wstring((n+1023)/1024)+L" KB";
-}
+
 }
 void Browser::pick(HWND window,const Path& start) {
     std::wstring buffer(32768,0);
@@ -34,53 +30,63 @@ void Browser::pick(HWND window,const Path& start) {
     o.nMaxFile=DWORD(buffer.size());
     o.lpstrInitialDir=start.c_str();
     o.lpstrTitle=L"打开预览";
-    o.lpstrFilter=L"文本、Markdown 和图片\0*.txt;*.md;*.markdown;*.log;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff;*.webp;*.ico\0所有文件\0*.*\0";
+    o.lpstrFilter=L"文本、源码、Markdown 和图片\0*.txt;*.md;*.markdown;*.log;*.cpp;*.h;*.hpp;*.c;*.py;*.ps1;*.js;*.ts;*.xml;*.json;*.toml;*.yaml;*.yml;*.ini;*.sh;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff;*.webp;*.ico\0所有文件\0*.*\0";
     o.Flags=OFN_EXPLORER|OFN_FILEMUSTEXIST|OFN_NOCHANGEDIR;
     if (GetOpenFileNameW(&o)) browse(buffer.c_str());
 }
-void Browser::browse(const Path& requested) try {
-    auto path=fs::absolute(requested).lexically_normal();
-    if (path!=path.root_path() && !path.has_filename()) path=path.parent_path();
-    bool directory=fs::is_directory(path);
-    auto target=directory?path:path.parent_path();
-    std::vector<Item> result;
-    for (auto& entry:fs::directory_iterator(target)) {
-        std::error_code ec;
-        bool dir=entry.is_directory(ec);
-        if (ec || (!dir && !entry.is_regular_file(ec))) continue;
-        result.push_back({entry.path(),dir});
-        if (result.size()==20000) break;
-    }
-    std::sort(result.begin(),result.end(),[](auto& a,auto& b) {
-        if (a.directory!=b.directory) return a.directory>b.directory;
-        return _wcsicmp(a.path.c_str(),b.path.c_str())<0;
-    });
-    int match=-1;
-    for (int i=0;i<int(result.size());++i) {
-        if (!directory && !_wcsicmp(path.c_str(),result[i].path.c_str())) { match=i; break; }
-        if (directory && !_wcsicmp(result[i].path.filename().c_str(),L"README.md")) match=i;
-    }
-    if (!directory && match<0) {
-        if (!fs::is_regular_file(path)) throw std::runtime_error("文件不存在或无法访问");
-        match=int(result.size());
-        result.push_back({path,false});
-    }
-    folder=target;
-    items=std::move(result);
-    open=true;
-    first=0;
-    hover=-1;
-    select(match);
-} catch (const std::exception&) {
-    if (!open) throw std::runtime_error("无法打开目录或文件");
-    hint=L"访问失败，请检查路径或权限";
+void Browser::browse(const Path& requested,const Path& focus,bool refresh) {
+    loader.submit(owner,{PreviewRequest::list,requested,focus,0,false,refresh});
+    open=listing=loading=true;
+    hint.clear();
 }
 void Browser::parent() {
-    auto from=folder;
-    if (from==from.root_path()) return;
-    browse(from.parent_path());
-    for (int i=0;i<int(items.size());++i)
-        if (items[i].path==from) { select(i); break; }
+    if (!folder.empty() && folder!=folder.root_path()) browse(folder.parent_path(),folder);
+}
+void Browser::dismiss() {
+    loader.cancel();
+    requestedPage=0;
+    pageCount=1;
+    open=listing=loading=false;
+    items.clear();
+    selected.clear();
+    folder.clear();
+    index=hover=-1;
+    first=0;
+    resetPreview();
+}
+std::wstring Browser::title() const {
+    if (loading) return L"正在加载…";
+    auto name=(selected.empty()?folder:selected).filename().wstring();
+    if (pageCount>1) name+=L" ["+std::to_wstring(requestedPage+1)+L"/"+std::to_wstring(pageCount)+L"]";
+    if (source) name+=L" · 源码";
+    return name+L"  ·  文件预览";
+}
+void Browser::receive() {
+    auto out=loader.take();
+    if (!open || !out) return;
+    loading=listing=false;
+    if (out->listing) {
+        if (!out->error.empty()) {
+            hint=std::move(out->error);
+            if (folder.empty()) error=hint;
+            return;
+        }
+        folder=std::move(out->folder);
+        items=std::move(out->items);
+        first=0;
+        hover=-1;
+        select(out->index);
+        return;
+    }
+    document=std::move(out->document);
+    requestedPage=document.page;
+    pageCount=document.pages;
+    image=std::move(out->image);
+    if (image) { width=image->width; height=image->height; }
+    illustrations=std::move(out->illustrations);
+    error=std::move(out->error);
+    info=std::move(out->info);
+    hint.clear();
 }
 void Browser::reveal() {
     if (index>=0) first=std::clamp(first,std::max(0,index-visible+1),index);
@@ -90,111 +96,83 @@ void Browser::select(int i) {
     index=i;
     reveal();
     selected=i<0?Path{}:items[i].path;
-    reload();
+    requestedPage=0;
+    pageCount=1;
+    if (index<0 || items[index].directory) {
+        loader.cancel();
+        resetPreview();
+        listing=loading=false;
+    } else requestFile(0,false);
 }
 void Browser::step(int by) {
     if (!items.empty()) select(std::clamp(index+by,0,int(items.size())-1));
 }
-void Browser::reload() try {
+void Browser::resetPreview() {
     source=dragging=false;
     width=height=0;
     measured=extent=scroll=limit=panX=panY=0;
     zoom=1;
     rows.clear();
-    image.Reset();
+    image.reset();
+    illustrations.clear();
     bitmap.Reset();
     document={};
     error.clear();
     hint.clear();
     info.clear();
-    if (index<0 || items[index].directory) return;
-    info=sizeLabel(fs::file_size(selected));
-    if (picture(selected)) {
-        image=decode(selected,width,height,32*1024*1024);
-        info=std::to_wstring(width)+L" × "+std::to_wstring(height)+L" px    ·    "+info;
-    } else {
-        auto ext=extension(selected);
-        document=Document::read(selected,ext==L".md" || ext==L".markdown" || ext==L".mdown");
-        info=document.encoding+L"    ·    "+info;
-        if (document.blocks.size()>=30000) info+=L"    ·    仅前 30000 行";
-    }
-} catch (const std::exception& e) {
-    error=wide(e.what());
 }
-Microsoft::WRL::ComPtr<IWICBitmap> Browser::decode(const Path& path,UINT& width,UINT& height,size_t pixelLimit) {
-    if (fs::file_size(path)>128*1024*1024) throw std::runtime_error("图片文件超过 128 MiB");
-    Ptr<IWICImagingFactory> wic;
-    check(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&wic)));
-    Ptr<IWICBitmapDecoder> decoder;
-    check(wic->CreateDecoderFromFilename(path.c_str(),nullptr,GENERIC_READ,WICDecodeMetadataCacheOnDemand,&decoder));
-    Ptr<IWICBitmapFrameDecode> frame;
-    check(decoder->GetFrame(0,&frame));
-    check(frame->GetSize(&width,&height));
-    if (!width || !height || width>16384 || height>16384 || size_t(width)*height>pixelLimit)
-        throw std::runtime_error("图片尺寸超过预览限制");
-    Ptr<IWICFormatConverter> converter;
-    check(wic->CreateFormatConverter(&converter));
-    check(converter->Initialize(frame.Get(),GUID_WICPixelFormat32bppPBGRA,WICBitmapDitherTypeNone,
-                                nullptr,0,WICBitmapPaletteTypeCustom));
-    Ptr<IWICBitmap> result;
-    check(wic->CreateBitmapFromSource(converter.Get(),WICBitmapCacheOnLoad,&result));
-    return result;
+void Browser::requestFile(uintmax_t page,bool asSource) {
+    resetPreview();
+    loading=true;
+    source=asSource;
+    requestedPage=page;
+    loader.submit(owner,{PreviewRequest::file,selected,{},page,asSource});
 }
-bool Browser::embed(RowLayout& row,const Block& block,float available) try {
-    // Only local, standalone, relative images below this document. No URL fetches,
-    // parent traversal, drive overrides, alternate streams or junctions.
-    if (block.imagePath.empty() || block.cells.size()!=1 || block.imageEnd!=block.cells.front().text.size()
-        || embeddedCount>=16 || block.imagePath.find_first_of(L":?#")!=std::wstring::npos) return false;
-    Path relative=block.imagePath;
-    if (relative.has_root_path() || !picture(relative) || GetDriveTypeW(folder.root_path().c_str())!=DRIVE_FIXED) return false;
-    Path file=folder;
-    for (auto& segment:relative) {
-        if (segment==L".") continue;
-        if (segment.empty() || segment==L".." || segment.native().back()=='.' || segment.native().back()==' ') return false;
-        file/=segment;
-        auto flags=GetFileAttributesW(file.c_str());
-        if (flags==INVALID_FILE_ATTRIBUTES || (flags&FILE_ATTRIBUTE_REPARSE_POINT)) return false;
-    }
-    UINT w=0,h=0;
-    row.illustration=decode(file,w,h,16*1024*1024-embeddedPixels);
-    ++embeddedCount;
-    embeddedPixels+=size_t(w)*h;
-    row.imageWidth=std::min(float(w),std::max(1.f,available-row.offset));
-    row.h=row.imageWidth*h/w;
-    return true;
-} catch (...) { return false; }
 void Browser::magnify(float factor) {
     zoom=factor?std::clamp(zoom*factor,0.1f,16.f):1;
     if (!factor) panX=panY=0;
 }
 void Browser::format() {
     if (!document.markdown) return;
-    source=!source;
-    document.format(!source);
-    rows.clear();
-    scroll=measured=extent=0;
+    requestFile(0,!source);
 }
 void Browser::copy(HWND window,bool path) try {
     if (path) {
         if (!clipboard::writeText(window,(selected.empty()?folder:selected).wstring())) throw std::runtime_error("无法复制路径");
         hint=L"已复制路径";
     } else if (image) {
-        clipboard::copyBitmap(window,image.Get());
+        Ptr<IWICImagingFactory> factory;
+        Ptr<IWICBitmap> copy;
+        check(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&factory)));
+        check(factory->CreateBitmapFromMemory(width,height,GUID_WICPixelFormat32bppPBGRA,width*4,
+            UINT(image->pixels.size()),const_cast<BYTE*>(image->pixels.data()),&copy));
+        clipboard::copyBitmap(window,copy.Get());
         hint=L"已复制图片";
     } else if (!document.source.empty()) {
         if (!clipboard::writeText(window,document.source)) throw std::runtime_error("无法复制文字");
-        hint=L"已复制原文";
+        hint=pageCount>1?L"已复制本页原文":L"已复制原文";
     }
 } catch (const std::exception& e) { hint=wide(e.what()); }
 Browser::Result Browser::key(HWND window,unsigned vk,bool ctrl,bool shift) {
     if (vk==VK_ESCAPE || (ctrl && shift && vk=='B')) return Result::exit;
     if (ctrl && vk=='O') return Result::pick;
+    if (listing) return Result::unchanged;
+    if (pageCount>1 && (vk==VK_F7 || vk==VK_F8)) {
+        vk=vk==VK_F7?VK_PRIOR:VK_NEXT;
+        ctrl=true;
+    }
+    if (ctrl && pageCount>1 && (vk==VK_HOME || vk==VK_END || vk==VK_NEXT || vk==VK_PRIOR)) {
+        auto page=vk==VK_HOME?uintmax_t(0):vk==VK_END?pageCount-1:
+            vk==VK_NEXT?std::min(requestedPage+1,pageCount-1):requestedPage?requestedPage-1:0;
+        if (page!=requestedPage) requestFile(page,false);
+        return Result::stay;
+    }
     if (ctrl && vk=='C') copy(window,shift);
     else if (vk==VK_BACK) parent();
-    else if (vk==VK_F5) browse(selected.empty()?folder:selected);
+    else if (vk==VK_F5 && !folder.empty()) browse(folder,selected,true);
     else if (vk==VK_F4) format();
     else if (vk==VK_RETURN) {
-        if (ctrl) return Result::terminal;
+        if (ctrl && !folder.empty()) return Result::terminal;
         if (index>=0 && items[index].directory) browse(selected);
     } else if (vk==VK_DOWN) step(1);
     else if (vk==VK_UP) step(-1);
@@ -219,8 +197,9 @@ Browser::Result Browser::mouse(HWND window,UINT msg,float x,float y) {
     if (msg==WM_MOUSEMOVE && dragging) { panX+=x-prevX; panY+=y-prevY; prevX=x; prevY=y; }
     if (msg!=WM_LBUTTONDOWN && msg!=WM_LBUTTONDBLCLK) return Result::stay;
     if (close.contains(x,y)) return Result::exit;
-    if (launch.contains(x,y)) return Result::terminal;
     if (choose.contains(x,y)) return Result::pick;
+    if (listing) return Result::unchanged;
+    if (!folder.empty() && launch.contains(x,y)) return Result::terminal;
     if (up.contains(x,y)) parent();
     else if (hover>=0) {
         if (msg==WM_LBUTTONDBLCLK && items[hover].directory) browse(items[hover].path);
@@ -241,9 +220,10 @@ void Browser::wheel(float x,int steps,bool ctrl) {
 }
 
 void Browser::measure(Renderer& r,float available,float until) {
-    if (available!=measured) { rows.clear(); measured=available; extent=0; embeddedPixels=embeddedCount=0; }
+    if (available!=measured) { rows.clear(); measured=available; extent=0; }
     float s=scale;
-    while (extent<=until && rows.size()<document.blocks.size()) {
+    auto stop=rows.size()+128;
+    while (extent<=until && rows.size()<document.blocks.size() && rows.size()<stop) {
         auto& b=document.blocks[rows.size()];
         RowLayout row;
         bool table=b.kind==Block::table,plain=b.kind==Block::text,code=b.kind==Block::code;
@@ -252,7 +232,10 @@ void Browser::measure(Renderer& r,float available,float until) {
         row.offset=plain?47*s:(b.indent*22+(b.quote?18:0))*s;
         if (heading && !rows.empty()) extent+=9*s;
         row.y=extent;
-        if (embed(row,b,available)) {
+        if (auto it=illustrations.find(rows.size());it!=illustrations.end()) {
+            row.illustration=it->second;
+            row.imageWidth=std::min(float(it->second->width),std::max(1.f,available-row.offset));
+            row.h=row.imageWidth*it->second->height/it->second->width;
             extent+=row.h+14*s;
             rows.push_back(std::move(row));
             continue;
@@ -276,6 +259,7 @@ void Browser::measure(Renderer& r,float available,float until) {
                     case Span::italic: layout->SetFontStyle(DWRITE_FONT_STYLE_ITALIC,range); break;
                     case Span::link: layout->SetUnderline(TRUE,range); break;
                     case Span::strike: layout->SetStrikethrough(TRUE,range); break;
+                    case Span::keyword: case Span::number: case Span::comment: case Span::literal: case Span::property: break;
                     case Span::code:
                         layout->SetFontFamilyName(L"Consolas",range);
                         layout->SetFontSize(14*s,range);
@@ -298,11 +282,27 @@ void Browser::drawDocument(Renderer& r,const Settings& t) {
     float left=body.x+(body.w-w)/2;
     measure(r,w,scroll+body.h*1.5f);
     limit=std::max(0.f,extent+38*s-body.h);
-    scroll=std::clamp(scroll,0.f,limit);
-    float top=body.y+18*s-scroll;
-    Ptr<ID2D1SolidColorBrush> link,codeBrush;
-    r.target->CreateSolidColorBrush(D2D1::ColorF(t.light()?0x0969DA:0x61AAFF),&link);
-    r.target->CreateSolidColorBrush(D2D1::ColorF(t.accent),&codeBrush);
+    // Keep the requested position across frames while measuring a distant End.
+    float displayed=std::clamp(scroll,0.f,limit);
+    if (scroll>limit && rows.size()<document.blocks.size()) InvalidateRect(owner,nullptr,FALSE);
+    else scroll=displayed;
+    float top=body.y+18*s-displayed;
+    Ptr<ID2D1SolidColorBrush> brushes[Span::property+1];
+    auto brush=[&](Span::Style style) -> ID2D1SolidColorBrush* {
+        auto& item=brushes[style];
+        if (item) return item.Get();
+        uint32_t color=t.accent;
+        switch (style) {
+            case Span::keyword: color=t.light()?0xA626A4:0xD2A8FF; break;
+            case Span::comment: color=t.surface(65); break;
+            case Span::literal: color=t.light()?0x116329:0xA5D6A7; break;
+            case Span::number: color=t.light()?0x953800:0xFFB86C; break;
+            case Span::link: case Span::property: color=t.light()?0x0969DA:0x79C0FF; break;
+            default: break;
+        }
+        r.target->CreateSolidColorBrush(D2D1::ColorF(color),&item);
+        return item.Get();
+    };
     auto it=std::lower_bound(rows.begin(),rows.end(),body.y-top,[](auto& row,float y) {return row.y+row.h<y;});
     for (;it!=rows.end();++it) {
         auto& row=*it;
@@ -313,7 +313,7 @@ void Browser::drawDocument(Renderer& r,const Settings& t) {
         if (row.illustration) {
             Ptr<ID2D1Bitmap> printed;
             auto& art=r.printTarget?printed:row.cached;
-            if (art || SUCCEEDED(r.target->CreateBitmapFromWicBitmap(row.illustration.Get(),nullptr,&art)))
+            if (art || SUCCEEDED(upload(r.target,*row.illustration,&art)))
                 r.target->DrawBitmap(art.Get(),D2D1::RectF(x,y,x+row.imageWidth,y+row.h));
             continue;
         }
@@ -336,8 +336,8 @@ void Browser::drawDocument(Renderer& r,const Settings& t) {
             if (table && i) r.fill({x+i*cw,y,s,row.h},t.surface(19));
             float tx=x+i*cw+(table?10:code?14:0)*s,ty=y+(table?7:code?12:0)*s;
             for (auto& style:part.spans) {
-                if (style.style==Span::link || style.style==Span::code)
-                    layout->SetDrawingEffect(style.style==Span::link?link.Get():codeBrush.Get(),{style.start,style.length});
+                if (style.style==Span::link || style.style==Span::code || style.style>=Span::keyword)
+                    layout->SetDrawingEffect(brush(style.style),{style.start,style.length});
             }
             r.brush->SetColor(D2D1::ColorF(b.quote?t.surface(72):t.foreground));
             r.target->DrawTextLayout({tx,ty},layout,r.brush.Get());
@@ -348,7 +348,7 @@ void Browser::drawDocument(Renderer& r,const Settings& t) {
         float length=extent;
         if (rows.size()<document.blocks.size()) length*=float(document.blocks.size())/std::max(1.f,float(rows.size()));
         float h=std::max(16*s,body.h*body.h/(length+38*s));
-        float fraction=scroll/std::max(1.f,length+38*s-body.h);
+        float fraction=displayed/std::max(1.f,length+38*s-body.h);
         r.rounded({body.x+body.w-5*s,body.y+(body.h-h)*fraction,4*s,h},2*s,t.surface(40));
     }
 }
@@ -362,7 +362,7 @@ void Browser::drawImage(Renderer& r,const Settings& t) {
     Rect target{body.x+(body.w-w)/2+panX,body.y+(body.h-h)/2+panY,w,h};
     if (!bitmap || r.printTarget) {
         bitmap.Reset();
-        if (FAILED(r.target->CreateBitmapFromWicBitmap(image.Get(),nullptr,&bitmap))) {
+        if (FAILED(upload(r.target,*image,&bitmap))) {
             r.text(L"当前设备无法显示此尺寸的图片",body,t.foreground);
             return;
         }
@@ -428,8 +428,8 @@ void Browser::draw(Renderer& r,Rect client,const Settings& t) {
         if (item.directory) r.icon(Icon::Folder,icon,t.light()?0x936100:0xEEC579);
         else {
             bool md=ext==L".md" || ext==L".markdown";
-            auto stamp=md?L"M↓":picture(item.path)?L"▧":L"≡";
-            r.code(stamp,{20*s,y,22*s,30*s},md?accent:picture(item.path)?t.ansi[4]:muted);
+            auto stamp=md?L"M↓":isPicture(item.path)?L"▧":L"≡";
+            r.code(stamp,{20*s,y,22*s,30*s},md?accent:isPicture(item.path)?t.ansi[4]:muted);
         }
         r.text(item.path.filename().wstring(),{44*s,y,sidebar-55*s,30*s},i==index?accent:ink);
     }
@@ -446,7 +446,8 @@ void Browser::draw(Renderer& r,Rect client,const Settings& t) {
     mode=minus=plus={};
     r.target->PushAxisAlignedClip(body.bounds(),D2D1_ANTIALIAS_MODE_ALIASED);
     try {
-        if (!error.empty() || index<0 || items[index].directory || (!image && document.blocks.empty())) {
+        if (loading) r.text(L"正在加载…",{body.x+24*s,body.y+24*s,body.w-48*s,40*s},muted);
+        else if (!error.empty() || index<0 || items[index].directory || (!image && document.blocks.empty())) {
             auto message=!error.empty()?error:index<0?L"选择左侧文件查看内容":
                 items[index].directory?L"双击或按 Enter 进入文件夹":L"空文件";
             r.icon(Icon::Folder,{body.x+20*s,body.y+24*s,32*s,34*s},accent);
@@ -472,10 +473,10 @@ void Browser::draw(Renderer& r,Rect client,const Settings& t) {
     }
     r.fill({0,h-foot,w,foot},t.surface(5));
     r.fill({0,h-foot,w,s},line);
-    r.text(hint.empty()?(info.empty()?L"↑ ↓ 选择文件    Enter 打开目录":info):hint,
+    r.text(loading?L"正在加载…":hint.empty()?(info.empty()?L"↑ ↓ 选择文件    Enter 打开目录":info):hint,
            {16*s,h-foot,(narrow?w-24*s:w-376*s),foot},muted);
     if (!narrow) {
-        auto keys=image?L"滚轮缩放     拖动平移     Ctrl+C 复制     Esc 关闭":
+        auto keys=pageCount>1?L"Ctrl+PgUp / PgDn 翻页    Ctrl+C 复制本页":image?L"滚轮缩放     拖动平移     Ctrl+C 复制     Esc 关闭":
                         L"Ctrl+O 打开     Ctrl+C 复制     Esc 返回终端";
         r.text(keys,{w-338*s,h-foot,326*s,foot},muted);
     }

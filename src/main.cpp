@@ -228,7 +228,7 @@ class Window {
     }
     void caption() {
         if (tabs.empty()) return;
-        std::wstring s=active().title()+L"  —  My Cmd";
+        std::wstring s=(browser.open?browser.title():active().title())+L"  —  My Cmd";
         if (tabs.size()>1) s+=L"  ["+std::to_wstring(current+1)+L"/"+std::to_wstring(tabs.size())+L"]";
         auto count=tabs[current].panes().size();
         if (count>1) s+=L"  ("+std::to_wstring(count)+L")";
@@ -301,8 +301,10 @@ class Window {
         if (gallery.open) finishGallery(false);
         if (GetCapture()==hwnd) ReleaseCapture();
         SetFocus(hwnd);
+        browser.attach(hwnd);
         if (prompt) browser.pick(hwnd,path);
         else browser.browse(path);
+        caption();
         redraw();
     }
     void browserAction(Browser::Result result) {
@@ -311,6 +313,7 @@ class Window {
             if (result==Browser::Result::pick) browser.pick(hwnd,browser.directory());
             if (result==Browser::Result::terminal) {
                 auto path=browser.directory();
+                if (path.empty()) return;
                 newTab({},path);
                 browser.dismiss();
             }
@@ -323,6 +326,7 @@ class Window {
         } catch (const std::exception& e) {
             MessageBoxW(hwnd,wide(e.what()).c_str(),L"My Cmd · 文件浏览",MB_ICONWARNING);
         }
+        caption();
         redraw();
     }
     void showGallery() {
@@ -669,7 +673,7 @@ class Window {
                 }
                 if (finding && pane==&active()) SetTimer(hwnd,2,180,nullptr);
                 if (screen.title!=old) { caption(); redraw(); }
-                if (i==current) redraw();
+                if (i==current && !browser.open) redraw();
                 return;
             }
         }
@@ -1290,6 +1294,9 @@ class Window {
             saveWindow();
             break;
         case WM_DESTROY: tabs.clear(); PostQuitMessage(0); return 0;
+        case PreviewReady:
+            if (browser.open && !tabs.empty()) { browser.receive(); caption(); redraw(); }
+            return 0;
         case OutputReady: output(wp); return 0;
         }
         if (!tabs.empty()) {

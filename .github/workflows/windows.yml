@@ -44,7 +44,7 @@ jobs:
           .\build\Release\gui_tests.exe (Resolve-Path .\portable\my_cmd.exe).Path --viewer
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Add-Type -AssemblyName System.Drawing
-          foreach ($name in 'terminal','search','compact','themes','light','markdown','source','text','image','embedded') {
+          foreach ($name in 'terminal','search','compact','themes','light','markdown','source','text','image','embedded','syntax') {
             $bmp = [Drawing.Bitmap]::new((Resolve-Path "$name.bmp").Path)
             $bmp.Save("$PWD\$name.png", [Drawing.Imaging.ImageFormat]::Png)
             $bmp.Dispose()

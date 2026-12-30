@@ -148,6 +148,7 @@ static void documents(const std::filesystem::path& path) {
     CHECK(d.blocks[1].cells[0].spans.size()==2 && d.blocks[2].marker==L"☑");
     CHECK(d.blocks[3].header && d.blocks[4].cells[1].text==L"42");
     CHECK(d.blocks[5].kind==Block::code && d.blocks[5].cells[0].text==L"int main();");
+    CHECK(d.blocks[5].cells[0].spans.at(0).style==Span::keyword);
     d.format(false);
     CHECK(d.blocks[0].cells[0].text==L"# 中文标题");
     std::ofstream(path,std::ios::binary).write("\xff\xfe\x41\x00\x2d\x4e",6);
@@ -157,6 +158,41 @@ static void documents(const std::filesystem::path& path) {
     bool rejected=false;
     try { (void)Document::read(path,false); } catch (...) { rejected=true; }
     CHECK(rejected);
+    std::filesystem::remove(path);
+}
+static void paging(const std::filesystem::path& path) {
+    auto verify=[&](const std::wstring& expected) {
+        auto first=Document::read(path,true);
+        CHECK(first.pages>1 && !first.markdown);
+        std::wstring joined;
+        for (uintmax_t i=0;i<first.pages;++i) {
+            auto page=Document::read(path,true,i);
+            CHECK(page.page==i && page.pages==first.pages && page.source.size()<=27000);
+            joined+=page.source;
+        }
+        CHECK(joined==expected);
+        CHECK(Document::read(path,true,first.pages+1).page==first.pages-1);
+    };
+    std::wstring text=L"首";
+    for (int i=0;i<45000;++i) text+=L"工作目录 📝 hello world!\r\n";
+    std::ofstream(path,std::ios::binary)<<utf8(text);
+    verify(text);
+    text=std::wstring(24575,L'x')+L"😀"+std::wstring(1100000,L'中');
+    std::ofstream(path,std::ios::binary)<<utf8(text);
+    verify(text);
+    text=std::wstring(12286,L'x')+L"😀"+std::wstring(600000,L'界');
+    std::ofstream(path,std::ios::binary).write("\xff\xfe",2).write(
+        reinterpret_cast<const char*>(text.data()),std::streamsize(text.size()*2));
+    verify(text);
+    text=std::wstring(32000,L'\n');
+    std::ofstream(path,std::ios::binary)<<utf8(text);
+    verify(text);
+    std::ofstream(path,std::ios::binary)<<"port = 123 # local\nname = 'test'\n";
+    auto code=Document::read(path,false);
+    CHECK(code.blocks.at(0).cells.at(0).spans.at(0).style==Span::property);
+    CHECK(code.blocks.at(0).cells.at(0).spans.at(1).style==Span::number);
+    CHECK(code.blocks.at(0).cells.at(0).spans.at(2).style==Span::comment);
+    CHECK(code.blocks.at(1).cells.at(0).spans.at(1).style==Span::literal);
     std::filesystem::remove(path);
 }
 static void snapshots(const std::filesystem::path& root) {
@@ -236,6 +272,7 @@ int wmain(int argc,wchar_t** argv) {
         history();
         wrapAndSearch();
         input();
+        paging(path);
         snapshots(path);
         std::cout<<"Parser, scrollback, keyboard, clipboard formatting and TOML tests passed\n";
     } catch(const std::exception& e) {

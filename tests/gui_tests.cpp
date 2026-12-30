@@ -585,6 +585,11 @@ static void checkViewer(const wchar_t* exe) {
         "Ctrl + Enter        在当前目录打开终端\r\n\r\n"
         "查看 Markdown 时，按 F4 可在渲染结果和源文件之间切换。\r\n"
         "图片预览支持滚轮缩放、按住鼠标左键拖动和双击复位。\r\n";
+    {
+        std::ofstream log(dir/L"trace.log",std::ios::binary);
+        for (int i=0;i<60000;++i) log<<"event "<<i<<"    中文  path=src/preview.cpp\r\n";
+    }
+    fs::copy_file("src/preview.cpp",dir/L"viewer.cpp",fs::copy_options::overwrite_existing);
     App app;
     app.launch(exe,L"--view \""+(dir/L"README.md").wstring()+L"\"");
     MoveWindow(app.window,5,5,1020,750,TRUE);
@@ -593,6 +598,10 @@ static void checkViewer(const wchar_t* exe) {
         PostMessageW(app.window,WM_KEYUP,vk,1);
         Sleep(160);
     };
+    auto ready=[&](const wchar_t* name) {
+        app.wait([&]{return app.caption().find(name)!=std::wstring::npos;},"Asynchronous preview ready");
+    };
+    ready(L"README.md");
     capture(app.window,"markdown.bmp");
     press(VK_END);
     capture(app.window,"embedded.bmp");
@@ -600,19 +609,45 @@ static void checkViewer(const wchar_t* exe) {
     app.send(WM_COMMAND,Copy);
     if (!checkClipboard(app.window,L"# My Cmd")) throw std::runtime_error("Markdown source clipboard");
     press(VK_F4);
+    ready(L"源码");
     capture(app.window,"source.bmp");
     press(VK_UP);
+    ready(L"Notes.txt");
     capture(app.window,"text.bmp");
     app.send(WM_COMMAND,Copy);
     if (!checkClipboard(app.window,L"常用操作")) throw std::runtime_error("UTF-8 TXT preview");
-    press(VK_DOWN);
-    press(VK_DOWN);
-    press(VK_DOWN);
+    for (int i=0;i<3;++i) {
+        PostMessageW(app.window,WM_KEYDOWN,VK_DOWN,1);
+        PostMessageW(app.window,WM_KEYUP,VK_DOWN,1);
+    }
+    ready(L"themes.png");
     capture(app.window,"image.bmp");
     app.send(WM_COMMAND,Copy);
     if (!copiedPicture(app.window,false)) throw std::runtime_error("Image file preview to clipboard");
     press(VK_ADD);
     press('0');
+    press(VK_DOWN);
+    ready(L"trace.log [1/");
+    app.send(WM_COMMAND,Copy);
+    if (!checkClipboard(app.window,L"event 0 ")) throw std::runtime_error("First log page");
+    press(VK_F8);
+    ready(L"trace.log [2/");
+    app.send(WM_COMMAND,Copy);
+    if (!checkClipboard(app.window,L"path=src/preview.cpp") || checkClipboard(app.window,L"event 0 "))
+        throw std::runtime_error("Next log page");
+    press(VK_F7);
+    ready(L"trace.log [1/");
+    press(VK_DOWN);
+    ready(L"viewer.cpp");
+    capture(app.window,"syntax.bmp");
+    app.send(WM_COMMAND,Copy);
+    if (!checkClipboard(app.window,L"#include")) throw std::runtime_error("Source clipboard");
+    press(VK_UP);
+    press(VK_UP);
+    ready(L"themes.png");
+    app.send(WM_COMMAND,Copy);
+    if (!copiedPicture(app.window,false)) throw std::runtime_error("Cached image clipboard");
+    std::cout<<"Rapid selection, paged Unicode log and cached bitmap OK\n";
     app.send(WM_COMMAND,BrowseHere);
     app.wait([&]{return app.caption().find(L"[2/2]")!=std::wstring::npos;},"Folder to new tab");
     app.type(L"echo here>browse-here.txt");

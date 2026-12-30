@@ -22,3 +22,7 @@ my_cmd.exe --here "D:\Projects"
 - [x] 保存标签、分屏和工作目录
 - [x] 支持深色与浅色配色
 - [ ] 阅读 [项目文档](https://github.com/ht9-team/my_cmd)
+
+## 配色预览
+
+![配色图库](themes.png)

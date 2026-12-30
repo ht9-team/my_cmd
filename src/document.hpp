@@ -16,7 +16,8 @@ struct Block {
     enum Kind { paragraph,heading,code,rule,table,text } kind=paragraph;
     int level=0,indent=0;
     bool quote=false,header=false,alternate=false;
-    std::wstring marker;
+    std::wstring marker,imagePath;
+    size_t imageEnd=0;
     std::vector<RichText> cells;
 };
 struct Document {

@@ -109,13 +109,21 @@ bool Workspace::claim(const std::wstring& id) {
 std::vector<std::wstring> Workspace::inactive(bool onlyIfFirst) const {
     std::vector<std::wstring> result;
     if (root.empty()) return result;
+    // A power loss can leave the marker on disk. Only an open exclusive
+    // handle represents a running window, so reclaim stale markers.
+    auto busy=[](const fs::path& marker) {
+        HANDLE stale=CreateFileW(marker.c_str(),DELETE,0,nullptr,OPEN_EXISTING,
+                                 FILE_FLAG_DELETE_ON_CLOSE,nullptr);
+        if (stale!=INVALID_HANDLE_VALUE) { CloseHandle(stale); return false; }
+        return GetLastError()!=ERROR_FILE_NOT_FOUND;
+    };
     for (auto& entry:fs::directory_iterator(root)) {
         auto path=entry.path();
         auto id=path.stem().wstring();
         if (!validId(id)) continue;
-        if (path.extension()==L".lock" && onlyIfFirst) return {};
+        if (path.extension()==L".lock" && onlyIfFirst && busy(path)) return {};
         if (path.extension()!=L".toml" || path==file || !entry.is_regular_file()) continue;
-        if (GetFileAttributesW((root/(id+L".lock")).c_str())!=INVALID_FILE_ATTRIBUTES) continue;
+        if (busy(root/(id+L".lock"))) continue;
         result.push_back(id);
     }
     std::sort(result.begin(),result.end());

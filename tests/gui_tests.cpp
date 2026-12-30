@@ -435,6 +435,9 @@ static void checkWorkspace(const wchar_t* exe) {
     int files=0;
     for (auto& f:fs::directory_iterator(sessions)) if (f.path().extension()==L".toml") {
         ++files;
+        auto marker=f.path();
+        marker.replace_extension(L".lock");
+        std::ofstream(marker)<<"stale after power loss";
         std::ifstream in(f.path());
         std::string text(std::istreambuf_iterator<char>(in),{});
         if (text.find("title OTHER")!=text.npos || text.find("cd /d")!=text.npos)
@@ -478,6 +481,53 @@ static void checkWorkspace(const wchar_t* exe) {
     if (WaitForSingleObject(restored.pi.hProcess,5000)!=WAIT_OBJECT_0) throw std::runtime_error("Restore shutdown");
     for (int i=0;i<100 && !fs::is_empty(sessions);++i) Sleep(50);
     if (!fs::is_empty(sessions)) throw std::runtime_error("Explicitly closed tabs should not reopen");
+    {
+        auto missing=root/L"removed";
+        fs::create_directory(missing);
+        App a;
+        a.launch(exe,L"--here \""+missing.wstring()+L"\"");
+        a.send(WM_CLOSE,0);
+        a.window=nullptr;
+        if (WaitForSingleObject(a.pi.hProcess,5000)!=WAIT_OBJECT_0) throw std::runtime_error("Window close before folder removal");
+        for (int i=0;i<100 && fs::exists(missing);++i) {
+            std::error_code ec;
+            fs::remove(missing,ec);
+            if (ec) Sleep(50);
+        }
+        if (fs::exists(missing)) throw std::runtime_error("Could not remove fixture");
+        App fallback;
+        fallback.launch(exe,L"");
+        fallback.type(L"title FALLBACK_OK");
+        fallback.wait([&]{return fallback.caption().find(L"FALLBACK_OK")!=std::wstring::npos;},"Missing folder falls back to working shell");
+        fallback.send(WM_COMMAND,CloseTab);
+        fallback.window=nullptr;
+        WaitForSingleObject(fallback.pi.hProcess,5000);
+    }
+    {
+        App ps;
+        ps.launch(exe,L"powershell.exe");
+        ps.type(L"Set-Location -LiteralPath '"+two.wstring()+L"'; $host.UI.RawUI.WindowTitle='PS_READY'");
+        ps.wait([&]{return ps.caption().find(L"PS_READY")!=std::wstring::npos;},"PowerShell location changed");
+        ps.wait([&]{
+            ps.send(WM_COMMAND,SaveAll);
+            for (auto& f:fs::directory_iterator(sessions)) if (f.path().extension()==L".toml") {
+                std::ifstream in(f.path());
+                std::string text(std::istreambuf_iterator<char>(in),{});
+                if (text.find("第二个 目录")!=text.npos) return true;
+            }
+            return false;
+        },"PowerShell provider path captured");
+        ps.send(WM_CLOSE,0);
+        ps.window=nullptr;
+        if (WaitForSingleObject(ps.pi.hProcess,5000)!=WAIT_OBJECT_0) throw std::runtime_error("PowerShell close");
+        App resumed;
+        resumed.launch(exe,L"");
+        resumed.type(L"Set-Content -Path ps-restored.txt -Value 'ok'");
+        resumed.wait([&]{return fs::exists(two/L"ps-restored.txt");},"PowerShell restored in correct directory");
+        resumed.send(WM_COMMAND,CloseTab);
+        resumed.window=nullptr;
+        WaitForSingleObject(resumed.pi.hProcess,5000);
+    }
     std::error_code ec;
     fs::remove_all(root,ec);
     std::cout<<"Workspace restore, active split and closed-tab cleanup OK\n";
@@ -489,6 +539,8 @@ static void checkViewer(const wchar_t* exe) {
     fs::create_directories(dir/L"docs");
     fs::create_directories(dir/L"src");
     fs::create_directories(dir/L"tests");
+    std::error_code ec;
+    fs::remove(dir/L"browse-here.txt",ec);
     fs::copy_file("docs/themes.png",dir/L"themes.png",fs::copy_options::overwrite_existing);
     fs::copy_file("settings.toml",dir/L"settings.toml",fs::copy_options::overwrite_existing);
     fs::copy_file("tests/guide.md",dir/L"README.md",fs::copy_options::overwrite_existing);
@@ -506,6 +558,9 @@ static void checkViewer(const wchar_t* exe) {
         Sleep(160);
     };
     capture(app.window,"markdown.bmp");
+    press(VK_END);
+    capture(app.window,"embedded.bmp");
+    press(VK_HOME);
     app.send(WM_COMMAND,Copy);
     if (!checkClipboard(app.window,L"# My Cmd")) throw std::runtime_error("Markdown source clipboard");
     press(VK_F4);

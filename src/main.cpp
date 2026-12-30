@@ -160,6 +160,7 @@ class Window {
     Gallery gallery;
     Browser browser;
     Workspace workspace;
+    bool endingSession=false;
     Node* dragging=nullptr;
     bool resizeWaiting=false;
     std::optional<size_t> movingTab;
@@ -291,6 +292,8 @@ class Window {
                 newTab({},path);
                 browser.dismiss();
             }
+            if ((result==Browser::Result::terminal || result==Browser::Result::exit) &&
+                settings.restoreSessions && !workspace.enabled() && startTracking()) saveWindow();
             if (result==Browser::Result::exit) {
                 if (GetCapture()==hwnd) ReleaseCapture();
                 browser.dismiss();
@@ -464,8 +467,15 @@ class Window {
             snapshotNode(*node.second,selected,out);
         }
     }
+    bool startTracking() try {
+        if (workspace.enabled()) return true;
+        Snapshot unused;
+        if (!workspace.begin(false,{},unused)) return false;
+        SetTimer(hwnd,4,4000,nullptr);
+        return true;
+    } catch (...) { return false; }
     bool saveWindow() try {
-        if (!workspace.enabled() || tabs.empty()) return false;
+        if (endingSession || !workspace.enabled() || tabs.empty()) return false;
         Snapshot saved;
         saved.current=int(current);
         WINDOWPLACEMENT state{sizeof(state)};
@@ -503,7 +513,7 @@ class Window {
         }
         auto directory=item.directory;
         std::error_code ec;
-        if (!directory.is_absolute() || !std::filesystem::is_directory(directory,ec)) {
+        if (directory.native().find(L'\0')!=std::wstring::npos || !directory.is_absolute() || !std::filesystem::is_directory(directory,ec)) {
             directory=std::filesystem::current_path();
             fallback=true;
         }
@@ -514,7 +524,11 @@ class Window {
         else if (item.shell==ShellKind::remote || item.shell==ShellKind::fallback) fallback=true;
         Tree tree;
         try { tree=createPane(command,content,directory); }
-        catch (const std::exception&) { fallback=true; tree=createPane(defaultCmd(),content); }
+        catch (const std::exception&) {
+            fallback=true;
+            try { tree=createPane(defaultCmd(),content,directory); }
+            catch (const std::exception&) { tree=createPane(defaultCmd(),content); }
+        }
         if (item.focused || !selected) selected=tree->pane.get();
         return tree;
     }
@@ -577,7 +591,7 @@ class Window {
         dragging=nullptr;
         movingTab.reset();
         tabs.erase(tabs.begin()+index);
-        if (tabs.empty()) { workspace.discard(); DestroyWindow(hwnd); return; }
+        if (tabs.empty()) { if (!endingSession) workspace.discard(); DestroyWindow(hwnd); return; }
         if (index<current || current==tabs.size()) --current;
         focus(current);
     }
@@ -598,6 +612,11 @@ class Window {
                 auto& screen=pane->screen;
                 auto old=screen.title;
                 pane->session->send(screen.feed(data.bytes));
+                if (data.exitCode && endingSession) {
+                    // If shutdown is canceled the exited pane can still be closed with Enter.
+                    pane->session.reset();
+                    return;
+                }
                 if (data.exitCode) {
                     if (*data.exitCode==0) return closePane(i,pane);
                     pane->session.reset();
@@ -771,6 +790,7 @@ class Window {
             case BrowseHere: browserAction(Browser::Result::terminal); break;
             case SaveAll: saveAll(); break;
             case RestoreAll: {
+                if (!startTracking()) return notice(L"无法访问窗口记录");
                 int count=workspace.reopen();
                 notice(count?L"正在恢复 "+std::to_wstring(count)+L" 个窗口":L"没有待恢复的窗口");
                 break;
@@ -1138,9 +1158,15 @@ class Window {
                 return reinterpret_cast<LRESULT>(editBrush);
             }
             break;
-        case SaveWindowMessage: return saveWindow();
-        case WM_QUERYENDSESSION: saveWindow(); return TRUE;
-        case WM_ENDSESSION: if (wp) saveWindow(); return 0;
+        case SaveWindowMessage: return startTracking() && saveWindow();
+        case WM_QUERYENDSESSION:
+            saveWindow();
+            endingSession=true; // Preserve all panes if shells exit before WM_ENDSESSION.
+            return TRUE;
+        case WM_ENDSESSION:
+            if (!wp) endingSession=false;
+            else if (!endingSession) { saveWindow(); endingSession=true; }
+            return 0;
         case WM_TIMER:
             if (wp==4) { saveWindow(); return 0; }
             KillTimer(hwnd,wp);

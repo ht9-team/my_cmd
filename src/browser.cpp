@@ -110,7 +110,7 @@ void Browser::reload() try {
     if (index<0 || items[index].directory) return;
     info=sizeLabel(fs::file_size(selected));
     if (picture(selected)) {
-        readImage();
+        image=decode(selected,width,height,32*1024*1024);
         info=std::to_wstring(width)+L" × "+std::to_wstring(height)+L" px    ·    "+info;
     } else {
         auto ext=extension(selected);
@@ -121,23 +121,48 @@ void Browser::reload() try {
 } catch (const std::exception& e) {
     error=wide(e.what());
 }
-void Browser::readImage() {
-    if (fs::file_size(selected)>128*1024*1024) throw std::runtime_error("图片文件超过 128 MiB");
+Microsoft::WRL::ComPtr<IWICBitmap> Browser::decode(const Path& path,UINT& width,UINT& height,size_t pixelLimit) {
+    if (fs::file_size(path)>128*1024*1024) throw std::runtime_error("图片文件超过 128 MiB");
     Ptr<IWICImagingFactory> wic;
     check(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&wic)));
     Ptr<IWICBitmapDecoder> decoder;
-    check(wic->CreateDecoderFromFilename(selected.c_str(),nullptr,GENERIC_READ,WICDecodeMetadataCacheOnDemand,&decoder));
+    check(wic->CreateDecoderFromFilename(path.c_str(),nullptr,GENERIC_READ,WICDecodeMetadataCacheOnDemand,&decoder));
     Ptr<IWICBitmapFrameDecode> frame;
     check(decoder->GetFrame(0,&frame));
     check(frame->GetSize(&width,&height));
-    if (!width || !height || width>16384 || height>16384 || size_t(width)*height>32*1024*1024)
+    if (!width || !height || width>16384 || height>16384 || size_t(width)*height>pixelLimit)
         throw std::runtime_error("图片尺寸超过预览限制");
     Ptr<IWICFormatConverter> converter;
     check(wic->CreateFormatConverter(&converter));
     check(converter->Initialize(frame.Get(),GUID_WICPixelFormat32bppPBGRA,WICBitmapDitherTypeNone,
                                 nullptr,0,WICBitmapPaletteTypeCustom));
-    check(wic->CreateBitmapFromSource(converter.Get(),WICBitmapCacheOnLoad,&image));
+    Ptr<IWICBitmap> result;
+    check(wic->CreateBitmapFromSource(converter.Get(),WICBitmapCacheOnLoad,&result));
+    return result;
 }
+bool Browser::embed(RowLayout& row,const Block& block,float available) try {
+    // Only local, standalone, relative images below this document. No URL fetches,
+    // parent traversal, drive overrides, alternate streams or junctions.
+    if (block.imagePath.empty() || block.cells.size()!=1 || block.imageEnd!=block.cells.front().text.size()
+        || embeddedCount>=16 || block.imagePath.find_first_of(L":?#")!=std::wstring::npos) return false;
+    Path relative=block.imagePath;
+    if (relative.has_root_path() || !picture(relative) || GetDriveTypeW(folder.root_path().c_str())!=DRIVE_FIXED) return false;
+    Path file=folder;
+    for (auto& segment:relative) {
+        if (segment==L".") continue;
+        if (segment.empty() || segment==L".." || segment.native().back()=='.' || segment.native().back()==' ') return false;
+        file/=segment;
+        auto flags=GetFileAttributesW(file.c_str());
+        if (flags==INVALID_FILE_ATTRIBUTES || (flags&FILE_ATTRIBUTE_REPARSE_POINT)) return false;
+    }
+    UINT w=0,h=0;
+    row.illustration=decode(file,w,h,16*1024*1024-embeddedPixels);
+    ++embeddedCount;
+    embeddedPixels+=size_t(w)*h;
+    row.imageWidth=std::min(float(w),std::max(1.f,available-row.offset));
+    row.h=row.imageWidth*h/w;
+    return true;
+} catch (...) { return false; }
 void Browser::magnify(float factor) {
     zoom=factor?std::clamp(zoom*factor,0.1f,16.f):1;
     if (!factor) panX=panY=0;
@@ -214,7 +239,7 @@ void Browser::wheel(float x,int steps,bool ctrl) {
 }
 
 void Browser::measure(Renderer& r,float available,float until) {
-    if (available!=measured) { rows.clear(); measured=available; extent=0; }
+    if (available!=measured) { rows.clear(); measured=available; extent=0; embeddedPixels=embeddedCount=0; }
     float s=scale;
     while (extent<=until && rows.size()<document.blocks.size()) {
         auto& b=document.blocks[rows.size()];
@@ -225,6 +250,11 @@ void Browser::measure(Renderer& r,float available,float until) {
         row.offset=plain?47*s:(b.indent*22+(b.quote?18:0))*s;
         if (heading && !rows.empty()) extent+=9*s;
         row.y=extent;
+        if (embed(row,b,available)) {
+            extent+=row.h+14*s;
+            rows.push_back(std::move(row));
+            continue;
+        }
         auto textFormat=r.format(plain || code?L"Consolas":L"Segoe UI",size*s,heading || b.header);
         textFormat->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
         textFormat->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
@@ -278,6 +308,12 @@ void Browser::drawDocument(Renderer& r,const Settings& t) {
         float y=top+row.y,x=left+row.offset,remaining=w-row.offset;
         if (y>=body.y+body.h) break;
         bool table=b.kind==Block::table,code=b.kind==Block::code;
+        if (row.illustration) {
+            Ptr<ID2D1Bitmap> art;
+            if (SUCCEEDED(r.target->CreateBitmapFromWicBitmap(row.illustration.Get(),nullptr,&art)))
+                r.target->DrawBitmap(art.Get(),D2D1::RectF(x,y,x+row.imageWidth,y+row.h));
+            continue;
+        }
         if (b.kind==Block::rule) { r.fill({x,y,remaining,2*s},t.surface(20)); continue; }
         if (b.kind==Block::heading && b.level<=2)
             r.fill({x,y+row.h+4*s,remaining,s},t.surface(16));

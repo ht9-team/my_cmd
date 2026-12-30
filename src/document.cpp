@@ -77,19 +77,26 @@ struct Parser {
         active=false;
         return 0;
     }
-    int start(MD_SPANTYPE type) {
+    int start(MD_SPANTYPE type,void* detail) {
         auto& part=line();
         Span::Style style=Span::italic;
         if (type==MD_SPAN_STRONG) style=Span::bold;
         if (type==MD_SPAN_A || type==MD_SPAN_IMG) style=Span::link;
         if (type==MD_SPAN_CODE) style=Span::code;
         if (type==MD_SPAN_DEL) style=Span::strike;
-        if (type==MD_SPAN_IMG) part.text+=L"▧ ";
+        if (type==MD_SPAN_IMG) {
+            auto src=static_cast<MD_SPAN_IMG_DETAIL*>(detail)->src;
+            if (part.text.empty() && blocks.back().kind==Block::paragraph && src.size>0 && src.size<2048)
+                blocks.back().imagePath.assign(src.text,src.size);
+            part.text+=L"▧ ";
+        }
         spans.push_back({style,unsigned(part.text.size()),0});
         return 0;
     }
-    int finish() {
+    int finish(MD_SPANTYPE type) {
         auto& part=line();
+        if (type==MD_SPAN_IMG && !blocks.back().imagePath.empty() && !blocks.back().imageEnd)
+            blocks.back().imageEnd=part.text.size();
         if (spans.empty()) return 1;
         auto style=spans.back();
         spans.pop_back();
@@ -179,8 +186,8 @@ void Document::format(bool render) {
     callbacks.flags=MD_DIALECT_GITHUB|MD_FLAG_NOHTML;
     callbacks.enter_block=[](MD_BLOCKTYPE t,void* d,void* u) { try {return static_cast<Parser*>(u)->begin(t,d);} catch (...) {return 1;} };
     callbacks.leave_block=[](MD_BLOCKTYPE t,void*,void* u) { try {return static_cast<Parser*>(u)->end(t);} catch (...) {return 1;} };
-    callbacks.enter_span=[](MD_SPANTYPE t,void*,void* u) { try {return static_cast<Parser*>(u)->start(t);} catch (...) {return 1;} };
-    callbacks.leave_span=[](MD_SPANTYPE,void*,void* u) { try {return static_cast<Parser*>(u)->finish();} catch (...) {return 1;} };
+    callbacks.enter_span=[](MD_SPANTYPE t,void* d,void* u) { try {return static_cast<Parser*>(u)->start(t,d);} catch (...) {return 1;} };
+    callbacks.leave_span=[](MD_SPANTYPE t,void*,void* u) { try {return static_cast<Parser*>(u)->finish(t);} catch (...) {return 1;} };
     callbacks.text=[](MD_TEXTTYPE t,const MD_CHAR* text,MD_SIZE n,void* u) {
         try {return static_cast<Parser*>(u)->append(t,text,n);} catch (...) {return 1;}
     };

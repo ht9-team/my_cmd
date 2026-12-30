@@ -9,7 +9,8 @@ class Browser {
     template<class T> using Ptr=Microsoft::WRL::ComPtr<T>;
     struct Item { Path path; bool directory; };
     struct RowLayout {
-        float y=0,h=0,offset=0;
+        float y=0,h=0,offset=0,imageWidth=0;
+        Ptr<IWICBitmap> illustration;
         std::vector<Ptr<IDWriteTextLayout>> cells;
     };
     std::vector<Item> items;
@@ -19,6 +20,7 @@ class Browser {
     Ptr<IWICBitmap> image;
     Ptr<ID2D1Bitmap> bitmap;
     UINT width=0,height=0;
+    size_t embeddedPixels=0,embeddedCount=0;
     int percent=100,index=-1,first=0,visible=1,hover=-1;
     bool source=false,dragging=false;
     float scroll=0,limit=0,zoom=1,panX=0,panY=0,prevX=0,prevY=0;
@@ -26,7 +28,8 @@ class Browser {
     std::wstring info,error,hint;
     Rect area,list,body,up,choose,launch,close,mode,minus,plus;
     void select(int i);
-    void readImage();
+    static Ptr<IWICBitmap> decode(const Path& path,UINT& w,UINT& h,size_t pixelLimit);
+    bool embed(RowLayout& row,const Block& block,float available);
     void measure(Renderer& r,float available,float until);
     void drawDocument(Renderer& r,const Settings& t);
     void drawImage(Renderer& r,const Settings& t);

@@ -23,6 +23,11 @@ implemented 表示实现已入库，验收结果以对应提交的 Windows CI �
 - 实现：src/settings.cpp、CMakeLists.txt、.github/workflows/windows.yml、tests/。校验并编译第三方源码，执行 CTest。
 - 风险与后续：远端归档不可用会中断构建，升级依赖时复核来源、哈希和许可。
 
+### SSH 与文件传输 · implemented
+- 目标与结果：连接对话框、命令行和 TOML 配置共享主机、端口、用户名、PPK 路径和主机指纹，支持 SSH、SFTP 和命令行 PSCP。
+- 实现：src/remote.cpp、src/connect.cpp、cmake/Putty.cmake、cmake/PlinkConsole.cmake。独立编译上游 C 工具，应用层保持 C++20。
+- 风险与后续：升级时检查前端补丁、许可、运行库依赖和交互式终端兼容性。
+
 ## Planned Features
 - deferred · 调整窗口宽度后按逻辑行重排。当前按物理行保存，需增加软换行标记并验证全屏程序兼容性。
 
@@ -35,3 +40,4 @@ Windows x64 构建及核心、GUI 集成测试在 GitHub Actions 执行。通过
 ## Change Log
 - 2026-12-30 初始实现，加入 Windows 构建与真实 shell 回归测试。
 - 2026-12-30 增加便携包中文双向传输与剪贴板验证，避免每帧重复调整 Direct2D 目标大小。
+- 2026-12-30 接入 PuTTY 工具和静态依赖检查，补充远程配置字段和选择即复制选项。

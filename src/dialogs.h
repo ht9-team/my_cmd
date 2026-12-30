@@ -1,0 +1,11 @@
+#pragma once
+#define IDD_CONNECT 101
+#define IDC_PROFILE 1001
+#define IDC_HOST 1002
+#define IDC_USER 1003
+#define IDC_PORT 1004
+#define IDC_KEYFILE 1005
+#define IDC_BROWSE 1006
+#define IDC_PIN 1007
+#define IDC_PROTOCOL 1008
+#define IDC_SEARCH 1101

@@ -19,12 +19,14 @@ jobs:
           persist-credentials: false
       - name: Configure and fetch verified source
         run: cmake -S . -B build -A x64 -DBUILD_TESTING=ON
-      - name: Build all targets including toml++
+      - name: Build native terminal, toml++ and PuTTY tools from source
         run: cmake --build build --config Release --parallel 4
       - name: Exercise terminal, GUI and actual shell sessions
         run: ctest --test-dir build -C Release --output-on-failure --no-tests=error
       - name: Stage portable app
         run: cmake --install build --config Release --prefix portable
+      - name: Inspect static linkage and bundled tool versions
+        run: ./tests/check-package.ps1
       - name: Verify Chinese input, output and clipboard in the portable app
         timeout-minutes: 2
         run: .\build\Release\gui_tests.exe (Resolve-Path .\portable\my_cmd.exe).Path --package

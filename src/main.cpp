@@ -1,4 +1,5 @@
 #include "actions.hpp"
+#include "connect.hpp"
 #include "keys.hpp"
 #include "renderer.hpp"
 #include "session.hpp"
@@ -189,6 +190,14 @@ class Window {
         tabs.push_back({std::move(tree),pane});
         focus(tabs.size()-1);
     }
+    void openRemote(const Remote& remote) {
+        auto tools=appDirectory()/L"tools";
+        if (!std::filesystem::is_regular_file(tools/(remote.sftp?L"psftp.exe":L"plink.exe")))
+            throw std::runtime_error("缺少便携包中的 tools 目录，请解压完整压缩包。");
+        newTab(remote.command(tools));
+        active().label=remote.label();
+        caption();
+    }
     void split(bool stacked) {
         Rect area=active().box;
         if (tabs[current].panes().size()>=16 || (stacked ? rows(area)<8 : cols(area)<28)) {
@@ -309,7 +318,13 @@ class Window {
     void action(unsigned id) {
         if (tabs.empty()) return;
         try {
+            if (id>=ProfileBase && id-ProfileBase<settings.profiles.size())
+                return openRemote(settings.profiles[id-ProfileBase]);
             switch (id) {
+            case Ssh: case Sftp:
+                if (auto remote=connectDialog(hwnd,settings.profiles,id==Sftp); remote && IsWindow(hwnd))
+                    openRemote(*remote);
+                break;
             case NewTab: newTab(); break;
             case Cmd: newTab(systemExe(L"cmd.exe")); break;
             case PowerShell: newTab(systemExe(L"WindowsPowerShell\\v1.0\\powershell.exe")+L" -NoLogo"); break;
@@ -346,6 +361,11 @@ class Window {
         add(Pwsh,L"PowerShell 7 (pwsh)");
         add(Wsl,L"WSL");
         AppendMenuW(popup,MF_SEPARATOR,0,nullptr);
+        add(Ssh,L"SSH 连接…\tCtrl+Shift+S");
+        add(Sftp,L"SFTP 连接…");
+        for (size_t i=0;i<settings.profiles.size();++i)
+            add(ProfileBase+unsigned(i),settings.profiles[i].label().c_str());
+        AppendMenuW(popup,MF_SEPARATOR,0,nullptr);
         add(NewTab,L"新建标签页\tCtrl+Shift+T");
         add(Right,L"向右分屏\tCtrl+Shift+D");
         add(Below,L"向下分屏\tCtrl+Shift+E");
@@ -379,6 +399,7 @@ class Window {
             if (vk=='0') { zoom(0); return true; }
             if (shift) {
                 switch (vk) {
+                case 'S': action(Ssh); return true;
                 case 'T': action(NewTab); return true;
                 case 'D': action(Right); return true;
                 case 'E': action(Below); return true;
@@ -468,6 +489,7 @@ class Window {
                 selecting=false;
                 ReleaseCapture();
                 if (pt==p.selection->start) p.selection.reset();
+                else if (settings.copyOnSelect) copy();
             }
             redraw();
         }
@@ -566,8 +588,16 @@ public:
         DwmSetWindowAttribute(hwnd,20,&dark,sizeof(dark));
         renderer.configure(settings,GetDpiForWindow(hwnd));
         layout();
-        if (command.starts_with(L"-- ")) command.erase(0,3);
-        newTab(command);
+        if (command.starts_with(L"--ssh ") || command.starts_with(L"--sftp ")) {
+            bool sftp=command.starts_with(L"--sftp ");
+            auto target=command.substr(sftp?7:6);
+            if (target.size()>=2 && target.front()==L'"' && target.back()==L'"') target=target.substr(1,target.size()-2);
+            openRemote(parseRemote(target,sftp,settings.profiles));
+        } else {
+            if (command.starts_with(L"-- ")) command.erase(0,3);
+            newTab(command==L"--ssh" || command==L"--sftp"?L"":command);
+            if (command==L"--ssh" || command==L"--sftp") PostMessageW(hwnd,WM_COMMAND,command==L"--ssh"?Ssh:Sftp,0);
+        }
         ShowWindow(hwnd,show);
         UpdateWindow(hwnd);
         MSG msg{};
@@ -584,9 +614,8 @@ public:
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR command,int show) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     try {
-        std::wstring path(32768,L'\0');
-        path.resize(GetModuleFileNameW(nullptr,path.data(),DWORD(path.size())));
-        auto config=loadSettings(std::filesystem::path(path).parent_path()/L"settings.toml");
+        exposeBundledTools();
+        auto config=loadSettings(appDirectory()/L"settings.toml");
         return Window(std::move(config)).run(instance,show,command);
     } catch (const std::exception& ex) {
         MessageBoxW(nullptr,wide(ex.what()).c_str(),L"My Cmd · 启动失败",MB_ICONERROR);

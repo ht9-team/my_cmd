@@ -7,3 +7,13 @@ scrollback = 5000       # 0..20000 lines per pane
 background = '#10151F'
 foreground = '#DAE3EF'
 accent = '#62D6C2'
+copy_on_select = false
+
+# Uncomment and edit to add an SSH / SFTP profile. Never put passwords here.
+# [[remote]]
+# name = 'Lab'
+# host = 'example.org'
+# port = 22
+# user = 'dev'
+# identity = 'keys\example.ppk'  # optional, absolute or relative to this file
+# host_key = 'SHA256:...'        # optional, verified SHA256 fingerprint

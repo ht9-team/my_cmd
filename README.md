@@ -48,3 +48,18 @@ CTest 包含终端状态、UTF-8 分块、键盘编码及配置解析测试，�
 ## 兼容范围
 
 支持常用 VT/ANSI 控制序列、16/256 色与真彩色、备用屏幕、括号粘贴和常用鼠标上报。未实现完整 xterm 协议、图片协议或复杂字形簇宽度计算。缩窄窗口会裁剪当前屏幕右侧内容，历史文本不会重新折行。中文输入法候选框、字体回退及多显示器 DPI 建议在实际桌面环境检查。
+
+## SSH 与文件传输
+
+按 Ctrl+Shift+S 打开远程连接窗口，填写主机、端口、用户名，或选择 settings.toml 中配置的连接。首次连接请先用可信渠道核实主机指纹。可以在配置中指定 SHA256 主机指纹和 PPK 文件路径。密码和私钥口令由 PuTTY 交互提示，不写进配置或命令行。PuTTY 的主机密钥缓存使用当前 Windows 用户的注册表。
+
+    .\my_cmd.exe --ssh dev@example.org:2222
+    .\my_cmd.exe --sftp dev@example.org
+    .\my_cmd.exe --ssh Lab
+
+最后一条命令使用自定义的 Lab 配置。支持 user@[IPv6]:port。下拉菜单也提供 SFTP 入口。打开本地命令行后可以使用随包提供的工具，例如在 SFTP 会话内输入 help、ls、get 或 put，或者在本地命令行执行以下命令。
+
+    pscp -P 2222 report.txt dev@example.org:/tmp/
+    psftp -P 2222 dev@example.org
+
+请保留 tools 子目录。构建从 [PuTTY 0.85 官方归档](https://www.chiark.greenend.org.uk/~sgtatham/putty/0.85.html) 编译 Plink、PSFTP 和 PSCP，校验源码 SHA-256。三个控制台工具均独立静态链接，随便携包分发。Plink 的 Windows 前端包含本项目的 UTF-8、VT 输入和远端窗口尺寸适配。工具路径只对本程序及子进程生效，未修改系统 PATH。许可见打包文件 LICENSE-PuTTY.txt。

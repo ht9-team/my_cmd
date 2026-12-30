@@ -1,5 +1,6 @@
 #include "settings.hpp"
 #include <windows.h>
+#include <algorithm>
 #include <toml++/toml.hpp>
 #include <charconv>
 #include <fstream>
@@ -53,6 +54,38 @@ Settings loadSettings(const std::filesystem::path& path) {
     read("font", font);
     result.shell = wide(shell);
     result.font = wide(font);
+    read("copy_on_select",result.copyOnSelect);
+    if (config.contains("remote")) {
+        auto entries=config["remote"].as_array();
+        if (!entries || entries->size()>100) throw std::runtime_error("Expected up to 100 [[remote]] tables");
+        for (const auto& node:*entries) {
+            auto entry=node.as_table();
+            if (!entry || entry->contains("password")) throw std::runtime_error("Invalid remote profile. Do not store passwords.");
+            auto field=[&](const char* key) {
+                if (!entry->contains(key)) return std::wstring{};
+                auto value=(*entry)[key].value_exact<std::string>();
+                if (!value) throw std::runtime_error(std::string("Expected string: ")+key);
+                return wide(*value);
+            };
+            Remote profile;
+            profile.name=field("name");
+            profile.host=field("host");
+            profile.user=field("user");
+            profile.hostKey=field("host_key");
+            profile.identity=field("identity");
+            if (!profile.identity.empty()) profile.identity=(path.parent_path()/profile.identity).wstring();
+            if (entry->contains("port")) {
+                auto port=(*entry)["port"].value_exact<int64_t>();
+                if (!port || *port<1 || *port>65535) throw std::runtime_error("Invalid remote port");
+                profile.port=int(*port);
+            }
+            profile.validate();
+            if (profile.name.empty() || profile.name.find_first_of(L"\r\n\t&")!=profile.name.npos ||
+                std::any_of(result.profiles.begin(),result.profiles.end(),[&](const Remote& p){return p.name==profile.name;}))
+                throw std::runtime_error("Remote profiles need unique names without control characters or &");
+            result.profiles.push_back(std::move(profile));
+        }
+    }
     number("font_size", result.size, 10, 40);
     number("scrollback", result.history, 0, 20000);
     color("background", result.background);

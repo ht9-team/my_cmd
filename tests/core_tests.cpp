@@ -58,6 +58,22 @@ static void history() {
     s.feed("\x1b[H\xf0\x28\x8c\x28");
     CHECK(s.row(0)[0].text==L"\ufffd");
 }
+static void connections(const std::filesystem::path& path) {
+    auto host=parseRemote(L"dev@[::1]:2200",false,{});
+    CHECK(host.user==L"dev" && host.host==L"::1" && host.port==2200);
+    CHECK(host.command(L"C:\\My Cmd\\tools")==L"\"C:\\My Cmd\\tools\\plink.exe\" -ssh -t -P 2200 -l \"dev\" \"::1\"");
+    for (auto target:{L"",L"-pw",L"x:0",L"x:65536",L"name@host -P 21",L"x:22oops",L"host\"x"}) {
+        bool rejected=false;
+        try { (void)parseRemote(target,false,{}); } catch (const std::exception&) { rejected=true; }
+        CHECK(rejected);
+    }
+    std::ofstream(path)<<"copy_on_select=true\n[[remote]]\nname='Demo'\nhost='example.org'\nport=2222\nuser='dev'\n";
+    auto config=loadSettings(path);
+    CHECK(config.copyOnSelect && config.profiles.size()==1);
+    auto file=parseRemote(L"Demo",true,config.profiles);
+    CHECK(file.sftp && file.port==2222 && file.command(L"tools").find(L"psftp.exe")!=std::wstring::npos);
+    std::filesystem::remove(path);
+}
 static void input() {
     CHECK(keySequence(VK_UP,false,false,false,true)=="\x1bOA");
     CHECK(keySequence(VK_LEFT,false,true,false,false)=="\x1b[1;5D");
@@ -78,6 +94,7 @@ int wmain(int argc,wchar_t** argv) {
         try { (void)loadSettings(path); } catch(const std::exception&) { rejected=true; }
         std::filesystem::remove(path);
         CHECK(rejected);
+        connections(path);
         parser();
         history();
         input();

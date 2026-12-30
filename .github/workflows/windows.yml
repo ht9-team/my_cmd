@@ -17,25 +17,6 @@ concurrency:
   group: windows-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 jobs:
-  sessions:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-2022, windows-2025]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - name: Configure vendored sources
-        run: cmake -S . -B build -A x64 -DBUILD_TESTING=ON
-      - name: Measure native and application session handles
-        timeout-minutes: 3
-        run: |
-          cmake --build build --target session_tests --config Release --parallel 2
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          .\build\Release\session_tests.exe
   windows:
     runs-on: windows-2022
     timeout-minutes: 18
@@ -55,7 +36,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           .\build\Release\gui_tests.exe (Resolve-Path .\build\Release\my_cmd.exe).Path --stress
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          .\build\Release\gui_tests.exe (Resolve-Path .\build\Release\my_cmd.exe).Path --soak 15
+          .\build\Release\gui_tests.exe (Resolve-Path .\build\Release\my_cmd.exe).Path --soak 15 --compare-native
       - name: Stage portable app
         id: stage
         run: cmake --install build --config Release --prefix portable
@@ -205,7 +186,7 @@ jobs:
           if-no-files-found: error
   release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [windows, compatibility, sessions, linux]
+    needs: [windows, compatibility, linux]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

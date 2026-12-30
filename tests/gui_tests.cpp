@@ -784,12 +784,14 @@ struct Usage {
         if (!gdi || !GetProcessHandleCount(app.pi.hProcess,&handles))
             throw std::runtime_error("GUI process resources unavailable");
     }
-    bool settled(const Usage& base) const {
+    bool settled(const Usage& base,unsigned native) const {
         // Allow lazy system caches and Windows thread-pool workers to remain.
-        return threads<=base.threads+6 && handles<=base.handles+24 && gdi<=base.gdi+8;
+        return threads<=base.threads+6 && handles<=base.handles+native+24 && gdi<=base.gdi+8;
     }
 };
-static void soak(const wchar_t* exe,unsigned seconds) {
+unsigned measureSessionHandles(bool compareNative);
+static void soak(const wchar_t* exe,unsigned seconds,bool compareNative) {
+    auto perConsole=measureSessionHandles(compareNative);
     std::array<App,2> windows;
     for (auto& app:windows) {
         app.launch(exe,L"--new");
@@ -797,7 +799,6 @@ static void soak(const wchar_t* exe,unsigned seconds) {
         app.type(L"title BASE_READY");
         // An elevated ConPTY can prepend a localized administrator label.
         app.wait([&]{return app.caption().find(L"BASE_READY ")!=std::wstring::npos;},"Persistent shell ready");
-        std::wcout<<L"Initial shell caption: "<<app.caption()<<std::endl;
     }
     auto cycle=[&](unsigned n) {
         auto id=std::to_wstring(n);
@@ -833,18 +834,22 @@ static void soak(const wchar_t* exe,unsigned seconds) {
         cycle(++n);
         if (n%20==0) std::cout<<"Soak progress: cycles="<<n<<std::endl;
     } while (GetTickCount64()-start<seconds*1000ULL);
+    // Each window creates exactly one tab and one split per cycle.
+    auto native=2*n*perConsole;
+    Sleep(500);
     for (size_t i=0;i<windows.size();++i) {
         auto& app=windows[i];
         Usage now(app);
-        for (int j=0;j<80 && !now.settled(base[i]);++j) {
+        for (int j=0;j<80 && !now.settled(base[i],native);++j) {
             Sleep(100);
             now=Usage(app);
         }
         std::cout<<"Soak window "<<i+1<<": cycles="<<n<<" elapsed_ms="<<GetTickCount64()-start
                  <<" threads="<<base[i].threads<<"->"<<now.threads
                  <<" handles="<<base[i].handles<<"->"<<now.handles
+                 <<" native_delta="<<native<<" extra="<<int(now.handles)-int(base[i].handles)-int(native)
                  <<" gdi="<<base[i].gdi<<"->"<<now.gdi<<std::endl;
-        if (!now.settled(base[i])) throw std::runtime_error("GUI process resources did not settle");
+        if (!now.settled(base[i],native)) throw std::runtime_error("GUI process resources did not settle");
         app.type(L"exit 0");
         DWORD code=1;
         if (WaitForSingleObject(app.pi.hProcess,8000)!=WAIT_OBJECT_0 ||
@@ -876,11 +881,12 @@ int wmain(int argc,wchar_t** argv) {
     if (argc==3 && std::wstring(argv[1])==L"--probe") return probe(argv[2]);
     App app;
     try {
-        if (argc==4 && std::wstring_view(argv[2])==L"--soak") {
+        if ((argc==4 || argc==5) && std::wstring_view(argv[2])==L"--soak") {
+            if (argc==5 && std::wstring_view(argv[4])!=L"--compare-native") return 2;
             wchar_t* end=nullptr;
             auto seconds=std::wcstoul(argv[3],&end,10);
             if (*end || !seconds || seconds>7200) return 2;
-            soak(argv[1],seconds);
+            soak(argv[1],seconds,argc==5);
             return 0;
         }
         if (argc!=2 && argc!=3) return 2;

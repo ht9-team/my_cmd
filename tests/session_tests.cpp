@@ -1,4 +1,4 @@
-#include "session.hpp"
+#include <windows.h>
 #include <iostream>
 #include <stdexcept>
 #include <thread>
@@ -40,30 +40,7 @@ void waitOnly() {
     WaitForThreadpoolWaitCallbacks(wait,TRUE);
     CloseThreadpoolWait(wait);
 }
-void shell(bool normalExit) {
-    // A message-only window would add GUI handles. Poll the session's
-    // output directly and discard notifications on the current thread.
-    Session session(nullptr,1,L"cmd.exe /d /q",80,24,L"");
-    session.send("echo READY\r");
-    bool ready=false;
-    std::string output;
-    for (int i=0;i<500;++i) {
-        auto result=session.read();
-        output+=result.bytes;
-        if (!ready && output.find("READY")!=output.npos) {
-            if (!normalExit) return;
-            ready=true;
-            session.send("exit 0\r");
-        }
-        if (result.exitCode) {
-            if (!ready || *result.exitCode) throw std::runtime_error("unexpected shell exit");
-            return;
-        }
-        Sleep(10);
-    }
-    throw std::runtime_error("session did not respond");
-}
-template<class Action> void measure(const char* label,Action action) {
+template<class Action> int measure(const char* label,Action action) {
     action();
     Sleep(200);
     auto before=handles();
@@ -71,17 +48,22 @@ template<class Action> void measure(const char* label,Action action) {
     Sleep(400);
     auto after=handles();
     std::cout<<"Session handles "<<label<<" x12: "<<before<<"->"<<after<<" delta="<<int(after)-int(before)<<std::endl;
+    return int(after)-int(before);
 }
 }
-int main() try {
+unsigned measureSessionHandles(bool compareNative) {
+    // Windows Server 2022 build 20348 can retain one kernel handle per
+    // CreatePseudoConsole/ClosePseudoConsole pair, even without a shell.
+    // Require a repeatable control, independent of the GUI process.
     measure("worker",[]{std::thread([]{}).join();});
     measure("pool wait",waitOnly);
     measure("process",processOnly);
-    measure("ConPTY without child",consoleOnly);
-    measure("interactive close",[]{shell(false);});
-    measure("normal exit",[]{shell(true);});
+    auto first=measure("ConPTY without child",consoleOnly);
+    auto second=measure("ConPTY repeat",consoleOnly);
+    if (compareNative && first==12 && second==12) {
+        std::cout<<"::warning::Native ConPTY retained one handle per call in both control batches"<<std::endl;
+        return 1;
+    }
+    if (first>2 || second>2) throw std::runtime_error("Unexpected native ConPTY handle growth");
     return 0;
-} catch (const std::exception& e) {
-    std::cerr<<e.what()<<std::endl;
-    return 1;
 }

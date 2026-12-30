@@ -319,8 +319,11 @@ static void preview(App& app,const wchar_t* exe) {
     auto preferences=dialog(Preferences,IDC_HISTORY);
     capture(preferences,"preferences.bmp");
     SendDlgItemMessageW(preferences,IDC_HISTORY,WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"6543"));
-    SendDlgItemMessageW(preferences,IDC_LETTER,CB_SETCURSEL,'P'-'A'+1,0);
-    SendMessageW(preferences,WM_COMMAND,MAKEWPARAM(IDC_LETTER,CBN_SELCHANGE),0);
+    constexpr int chosenLetter='P'-'A'+1;
+    if (SendDlgItemMessageW(preferences,IDC_LETTER,CB_SETCURSEL,chosenLetter,0)!=chosenLetter)
+        throw std::runtime_error("Cannot select P");
+    SendMessageW(preferences,WM_COMMAND,MAKEWPARAM(IDC_LETTER,CBN_SELCHANGE),
+                 reinterpret_cast<LPARAM>(GetDlgItem(preferences,IDC_LETTER)));
     PostMessageW(preferences,WM_COMMAND,IDOK,0);
     app.wait([&]{return !IsWindow(preferences);},"Native preferences save");
     auto palette=dialog(CommandPalette,IDC_QUERY);
@@ -333,9 +336,13 @@ static void preview(App& app,const wchar_t* exe) {
     app.wait([&]{return app.caption().find(L"[3/3]")!=std::wstring::npos;},"Execute command palette selection");
     app.send(WM_COMMAND,CloseTab);
     auto reopened=dialog(Preferences,IDC_HISTORY);
-    if (GetDlgItemInt(reopened,IDC_HISTORY,nullptr,FALSE)!=6543 ||
-        SendDlgItemMessageW(reopened,IDC_LETTER,CB_GETCURSEL,0,0)!='P'-'A'+1)
-        throw std::runtime_error("Settings or shortcut not remembered");
+    // For controls in a different process, request the edit text explicitly.
+    wchar_t history[32]{};
+    SendDlgItemMessageW(reopened,IDC_HISTORY,WM_GETTEXT,32,reinterpret_cast<LPARAM>(history));
+    auto letter=SendDlgItemMessageW(reopened,IDC_LETTER,CB_GETCURSEL,0,0);
+    std::cout<<"Reopened history="<<_wtoi(history)<<" palette="<<letter<<std::endl;
+    if (std::wstring(history)!=L"6543") throw std::runtime_error("History length not remembered");
+    if (letter!=chosenLetter) throw std::runtime_error("Palette shortcut not remembered");
     PostMessageW(reopened,WM_COMMAND,IDCANCEL,0);
     app.wait([&]{return !IsWindow(reopened);},"Persisted shortcut swap and history length");
     app.send(WM_COMMAND,ShowThemes);

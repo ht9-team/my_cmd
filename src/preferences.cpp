@@ -93,7 +93,7 @@ INT_PTR CALLBACK optionsProc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp) try {
         case IDC_BINDING: if (HIWORD(wp)==CBN_SELCHANGE) form->showLetter(dlg); return TRUE;
         case IDC_LETTER: if (HIWORD(wp)==CBN_SELCHANGE) form->swapLetter(dlg); return TRUE;
         case IDC_RESETKEYS: form->keys={}; form->showLetter(dlg); return TRUE;
-        case IDOK: form->save(dlg); EndDialog(dlg,IDOK); return TRUE;
+        case IDOK: form->swapLetter(dlg); form->save(dlg); EndDialog(dlg,IDOK); return TRUE;
         case IDCANCEL: EndDialog(dlg,IDCANCEL); return TRUE;
     }
     return FALSE;

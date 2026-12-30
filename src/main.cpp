@@ -39,6 +39,14 @@ struct Pane {
         : id(key), label(nameOf(command)), screen(width,height,limit),
           session(std::make_unique<Session>(hwnd,id,command,width,height)) {}
     const std::wstring& title() const { return screen.title.empty() ? label : screen.title; }
+    std::wstring_view tabTitle() const {
+        if (remote || screen.title.empty()) return label;
+        std::wstring_view value=screen.title;
+        for (std::wstring_view prefix:{L"Administrator: ",L"管理员: ",L"管理员： "})
+            if (value.starts_with(prefix)) { value.remove_prefix(prefix.size()); break; }
+        if (value.size()>3 && value[1]==L':' && value.ends_with(L".exe")) return label;
+        return value;
+    }
     void send(std::string bytes) {
         if (!session) return;
         screen.scrollView(-screen.offset());
@@ -116,11 +124,12 @@ class Window {
     Rect client, content;
     Chrome chrome;
     Node* dragging=nullptr;
+    bool resizeWaiting=false;
     std::optional<size_t> movingTab;
     HWND searchEdit=nullptr;
     HFONT editFont=nullptr;
     HBRUSH editBrush=CreateSolidBrush(RGB(32,44,61));
-    bool finding=false,caseMatch=false,fullscreen=false;
+    bool finding=false,caseMatch=false,fullscreen=false,elevated=false;
     WINDOWPLACEMENT placement{sizeof(placement)};
     std::vector<Match> hits;
     int hitIndex=-1;
@@ -403,7 +412,7 @@ class Window {
             for (size_t slot=0;slot<chrome.count;++slot) {
                 size_t i=chrome.first+slot;
                 auto& tab=tabs[i];
-                chrome.tab(renderer,settings,slot,tab.focus->title(),i==current,tab.focus->remote,tab.unread);
+                chrome.tab(renderer,settings,slot,tab.focus->tabTitle(),i==current,tab.focus->remote,tab.unread);
             }
             std::wstring matchCount;
             if (finding) matchCount=std::to_wstring(hitIndex+1)+L" / "+std::to_wstring(hits.size());
@@ -423,7 +432,12 @@ class Window {
             float bottom=client.h-renderer.status;
             renderer.fill({0,bottom,client.w,renderer.status},0x151D2B);
             renderer.fill({0,bottom,client.w,1},0x263447);
+            float start=26*s;
             renderer.dot(15*s,bottom+renderer.status/2,3.5f*s,p.session?settings.accent:0xFA9177);
+            if (elevated) {
+                renderer.text(L"Admin",{start,bottom,50*s,renderer.status},0xF5C882);
+                start+=51*s;
+            }
             std::wstring status=feedback;
             if (status.empty()) {
                 if (auto b=chrome.hit(chrome.pointerX,chrome.pointerY)) status=b->hint;
@@ -436,7 +450,7 @@ class Window {
             }
             bool roomy=client.w>=490*s;
             float right=client.w-(roomy?218:105)*s;
-            renderer.text(status,{26*s,bottom,right-34*s,renderer.status},0xB8C7D9);
+            renderer.text(status,{start,bottom,right-start-8*s,renderer.status},0xB8C7D9);
             if (roomy) renderer.text(L"UTF-8",{right,bottom,58*s,renderer.status},0x9CAEC5);
             auto grid=std::to_wstring(p.screen.columns())+L" × "+std::to_wstring(p.screen.lines());
             renderer.text(grid,{client.w-(roomy?150:91)*s,bottom,86*s,renderer.status},0xB8C7D9);
@@ -601,7 +615,7 @@ class Window {
     bool key(unsigned vk) {
         if (tabs.empty() || vk==VK_PROCESSKEY || vk==VK_PACKET) return false;
         bool ctrl=pressed(VK_CONTROL), shift=pressed(VK_SHIFT), alt=pressed(VK_MENU);
-        if (vk==VK_F11 && !alt && !ctrl) { toggleFullscreen(); return true; }
+        if (vk==VK_F11 && !alt && !ctrl && !shift) { toggleFullscreen(); return true; }
         if (alt && !ctrl && vk>=VK_LEFT && vk<=VK_DOWN) { arrow(vk,shift); return true; }
         if (ctrl && !alt) {
             if (vk==VK_OEM_COMMA) { action(OpenSettings); return true; }
@@ -615,6 +629,7 @@ class Window {
             if (vk=='0') { zoom(0); return true; }
             if (shift) {
                 switch (vk) {
+                case VK_SPACE: menu(12,int(renderer.bar)); return true;
                 case 'F': action(SearchBuffer); return true;
                 case 'R': action(ReloadSettings); return true;
                 case 'S': action(Ssh); return true;
@@ -679,7 +694,7 @@ class Window {
                 auto area=dragging->bounds;
                 float relative=dragging->stacked?(y-area.y)/std::max(1.f,area.h):(x-area.x)/std::max(1.f,area.w);
                 dragging->ratio=std::clamp(relative,0.1f,0.9f);
-                SetTimer(hwnd,3,25,nullptr);
+                if (!resizeWaiting) { SetTimer(hwnd,3,25,nullptr); resizeWaiting=true; }
                 redraw();
             }
             if (msg==WM_LBUTTONUP) { ReleaseCapture(); layout(); }
@@ -821,7 +836,7 @@ class Window {
             KillTimer(hwnd,wp);
             if (wp==1) { feedback.clear(); redraw(); }
             if (wp==2) runSearch();
-            if (wp==3 && dragging) layout();
+            if (wp==3) { resizeWaiting=false; if (dragging) layout(); }
             return 0;
         case WM_MOUSELEAVE:
             chrome.tracking=false;
@@ -853,6 +868,11 @@ class Window {
             break;
         case WM_IME_STARTCOMPOSITION: positionIme(); break;
         case WM_CAPTURECHANGED: selecting=mouseDown=false; movingTab.reset(); dragging=nullptr; return 0;
+        case WM_CLOSE:
+            if ((tabs.size()>1 || (!tabs.empty() && !tabs.front().root->pane)) &&
+                MessageBoxW(hwnd,L"关闭窗口将结束所有标签页和窗格中的会话。继续？",L"My Cmd",
+                            MB_ICONWARNING|MB_YESNO|MB_DEFBUTTON2)!=IDYES) return 0;
+            break;
         case WM_DESTROY: tabs.clear(); PostQuitMessage(0); return 0;
         case OutputReady: output(wp); return 0;
         }
@@ -900,7 +920,16 @@ public:
         wc.style=CS_DBLCLKS;
         wc.lpfnWndProc=procedure;
         wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
-        wc.hIcon=LoadIconW(nullptr,IDI_APPLICATION);
+        wc.hIcon=LoadIconW(instance,MAKEINTRESOURCEW(IDI_MYCMD));
+        wc.hIconSm=static_cast<HICON>(LoadImageW(instance,MAKEINTRESOURCEW(IDI_MYCMD),IMAGE_ICON,
+            GetSystemMetrics(SM_CXSMICON),GetSystemMetrics(SM_CYSMICON),LR_SHARED));
+        HANDLE token=nullptr;
+        if (OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token)) {
+            TOKEN_ELEVATION level{};
+            DWORD size=0;
+            if (GetTokenInformation(token,TokenElevation,&level,sizeof(level),&size)) elevated=level.TokenIsElevated!=0;
+            CloseHandle(token);
+        }
         wc.lpszClassName=ClassName;
         if (!RegisterClassExW(&wc)) throw std::runtime_error("Could not register window");
         UINT dpi=GetDpiForSystem();

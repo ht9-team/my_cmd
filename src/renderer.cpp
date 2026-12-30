@@ -41,6 +41,10 @@ void Renderer::configure(const Settings& settings, UINT dpi) {
     regular = format(name,size,false);
     bold = format(name,size,true);
     label = format(L"Segoe UI",13*scale,false);
+    Ptr<IDWriteInlineObject> ellipsis;
+    DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER,0,0};
+    if (SUCCEEDED(fonts->CreateEllipsisTrimmingSign(label.Get(),ellipsis.GetAddressOf())))
+        label->SetTrimming(&trim,ellipsis.Get());
     Ptr<IDWriteTextLayout> layout;
     check(fonts->CreateTextLayout(L"0",1,regular.Get(),200,200,layout.GetAddressOf()));
     DWRITE_TEXT_METRICS metrics{};

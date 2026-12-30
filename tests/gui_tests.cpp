@@ -94,23 +94,6 @@ static bool checkClipboard(HWND expectedOwner,const wchar_t* expected=L"回显�
     auto text=h ? static_cast<const wchar_t*>(GlobalLock(h)) : nullptr;
     bool ok=text && std::wstring(text).find(expected)!=std::wstring::npos;
     if (text) {
-        static bool reported=false;
-        auto value=std::wstring(text);
-        static std::wstring last;
-        if ((std::wstring(expected).starts_with(L"SSH-OK") || std::wstring(expected)==L"SIZE-UPDATED") &&
-            value!=last && value.find(L"REMOTE-READY")!=std::wstring::npos) {
-            last=value;
-            std::string diagnostic;
-            for (auto c:value.substr(0,400)) diagnostic+=char(c>=32 && c<127?c:' ');
-            std::cerr<<"Last frame: "<<diagnostic<<std::endl;
-        }
-        auto marker=value.find(L"SSH-OK");
-        if (marker!=std::wstring::npos && !ok && !reported && std::wstring(expected).starts_with(L"SSH-OK")) {
-            reported=true;
-            std::cerr<<"SSH response UTF-16:";
-            for (wchar_t ch:value.substr(marker,19)) std::cerr<<" "<<std::hex<<int(ch);
-            std::cerr<<std::dec<<std::endl;
-        }
         GlobalUnlock(h);
     }
     CloseClipboard();
@@ -212,9 +195,10 @@ static void preview(App& app,const wchar_t* exe) {
     if (!(GetWindowLongPtrW(app.window,GWL_STYLE)&WS_POPUP)) throw std::runtime_error("Fullscreen entry");
     app.send(WM_COMMAND,ToggleFullscreen);
     if (GetWindowLongPtrW(app.window,GWL_STYLE)&WS_POPUP) throw std::runtime_error("Fullscreen exit");
+    app.send(WM_COMMAND,CloseTab);
+    app.wait([&]{return app.caption().find(L"Workspace")!=std::wstring::npos;},"Restore first tab");
 }
 static void checkRemote(App& app,const wchar_t* exe) {
-    SetEnvironmentVariableW(L"MY_CMD_TEST_EVENTS",L"1");
     app.launch(exe,L"--ssh Loop");
     bool confirmed=false;
     auto waitText=[&](const wchar_t* marker,const char* description) {
@@ -231,10 +215,12 @@ static void checkRemote(App& app,const wchar_t* exe) {
     waitText(L"REMOTE-READY","SSH shell requested a PTY");
     MoveWindow(app.window,15,15,650,390,TRUE);
     waitText(L"SIZE-UPDATED","Remote PTY resize");
-    app.type(L"test-input");
+    app.type(L"test-input-中文");
     waitText(L"SSH-OK 中文回显","Interactive SSH and UTF-8 output");
     app.type(L"finish");
     if (WaitForSingleObject(app.pi.hProcess,8000)!=WAIT_OBJECT_0) throw std::runtime_error("Remote shutdown");
+    DWORD code=1;
+    if (!GetExitCodeProcess(app.pi.hProcess,&code) || code!=0) throw std::runtime_error("Remote exit status");
 }
 int wmain(int argc,wchar_t** argv) {
     if (argc==3 && std::wstring(argv[1])==L"--probe") return probe(argv[2]);

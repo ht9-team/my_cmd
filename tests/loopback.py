@@ -42,12 +42,10 @@ async def echo_fixture(process):
         if not ch:
             print("Remote EOF",flush=True)
             break
-        print(f"Fixture input U+{ord(ch):04x}",flush=True)
         if ch not in "\r\n":
             line += ch
             continue
-        print(f"Loopback received {ascii(line[:60])}", flush=True)
-        if line.strip() == "test-input":
+        if line.strip() == "test-input-中文":
             process.stdout.write("SSH-OK 中文回显\r\n")
         if line.strip() == "finish":
             break

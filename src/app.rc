@@ -26,3 +26,30 @@ BEGIN
     DEFPUSHBUTTON "连接",IDOK,174,191,61,19
     PUSHBUTTON "取消",IDCANCEL,241,191,61,19
 END
+
+IDI_MYCMD ICON "my_cmd.ico"
+1 VERSIONINFO
+FILEVERSION 0,2,0,0
+PRODUCTVERSION 0,2,0,0
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0
+FILEOS 0x40004L
+FILETYPE 0x1L
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "FileDescription", "My Cmd terminal for Windows\0"
+      VALUE "FileVersion", "0.2.0\0"
+      VALUE "InternalName", "my_cmd\0"
+      VALUE "OriginalFilename", "my_cmd.exe\0"
+      VALUE "ProductName", "My Cmd\0"
+      VALUE "ProductVersion", "0.2.0\0"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

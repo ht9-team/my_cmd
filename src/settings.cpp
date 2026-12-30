@@ -58,6 +58,7 @@ Settings loadSettings(const std::filesystem::path& path) {
     result.font = wide(font);
     read("copy_on_select",result.copyOnSelect);
     read("ctrl_v_paste",result.ctrlVPaste);
+    read("restore_sessions",result.restoreSessions);
     if (config.contains("remote")) {
         auto entries=config["remote"].as_array();
         if (!entries || entries->size()>100) throw std::runtime_error("Expected up to 100 [[remote]] tables");

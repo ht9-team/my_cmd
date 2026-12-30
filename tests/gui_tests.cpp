@@ -24,6 +24,7 @@ struct App {
     template<class Condition> void wait(Condition ready,const char* description) {
         for (int i=0;i<160;++i) {
             if (ready()) { std::cout<<description<<" OK"<<std::endl; return; }
+            if (!pi.hProcess) { Sleep(50); continue; }
             if (WaitForSingleObject(pi.hProcess,50)==WAIT_OBJECT_0) {
                 DWORD status=0;
                 GetExitCodeProcess(pi.hProcess,&status);
@@ -399,11 +400,98 @@ static void checkRemote(App& app,const wchar_t* exe) {
     DWORD code=1;
     if (!GetExitCodeProcess(app.pi.hProcess,&code) || code!=0) throw std::runtime_error("Remote exit status");
 }
+static void checkWorkspace(const wchar_t* exe) {
+    namespace fs=std::filesystem;
+    auto root=fs::temp_directory_path()/("My Cmd restore "+std::to_string(GetCurrentProcessId()));
+    if (!fs::create_directory(root)) throw std::runtime_error("Cannot isolate session test");
+    auto one=root/L"first",two=root/L"第二个 目录",three=root/L"third",four=root/L"fourth";
+    for (auto& path:{one,two,three,four}) fs::create_directory(path);
+    if (!SetEnvironmentVariableW(L"LOCALAPPDATA",root.c_str())) throw std::runtime_error("Cannot set test environment");
+    auto folder=[&](App& app,const fs::path& path,const wchar_t* title) {
+        app.type(L"cd /d \""+path.wstring()+L"\" && title "+title);
+        app.wait([&]{return app.caption().find(title)!=std::wstring::npos;},"Change working directory");
+    };
+    {
+        App a,b;
+        a.launch(exe,L"--new");
+        folder(a,one,L"FIRST");
+        a.send(WM_COMMAND,NewTab);
+        folder(a,two,L"SECOND");
+        a.send(WM_COMMAND,Right);
+        folder(a,three,L"THIRD");
+        b.launch(exe,L"--here \""+four.wstring()+L"\"");
+        b.type(L"title OTHER");
+        b.wait([&]{return b.caption().find(L"OTHER")!=std::wstring::npos;},"Separate My Cmd window");
+        a.send(WM_COMMAND,SaveAll);
+        a.send(WM_QUERYENDSESSION,0);
+        b.send(WM_CLOSE,0);
+        if (WaitForSingleObject(b.pi.hProcess,5000)!=WAIT_OBJECT_0) throw std::runtime_error("Window close");
+        // Simulate loss of the first process after the shutdown notification.
+        TerminateProcess(a.pi.hProcess,0);
+        WaitForSingleObject(a.pi.hProcess,5000);
+        a.window=b.window=nullptr;
+    }
+    auto sessions=root/L"MyCmd"/L"Sessions";
+    int files=0;
+    for (auto& f:fs::directory_iterator(sessions)) if (f.path().extension()==L".toml") {
+        ++files;
+        std::ifstream in(f.path());
+        std::string text(std::istreambuf_iterator<char>(in),{});
+        if (text.find("title OTHER")!=text.npos || text.find("cd /d")!=text.npos)
+            throw std::runtime_error("Session contains raw shell commands");
+    }
+    if (files!=2) throw std::runtime_error("Expected two window snapshots");
+    App restored;
+    restored.launch(exe,L"");
+    std::vector<HWND> windows;
+    restored.wait([&]{
+        windows.clear();
+        EnumWindows([](HWND h,LPARAM data)->BOOL {
+            wchar_t name[64]{};
+            if (IsWindowVisible(h) && GetClassNameW(h,name,64) && std::wstring_view(name)==L"MyCmdWindow")
+                reinterpret_cast<std::vector<HWND>*>(data)->push_back(h);
+            return TRUE;
+        },reinterpret_cast<LPARAM>(&windows));
+        return windows.size()==2;
+    },"Both processes restored on first normal launch");
+    auto check=[&](App& a,const fs::path& expected) {
+        a.type(L"echo ok>restored.txt");
+        a.wait([&]{return fs::exists(expected/L"restored.txt");},"Restored shell writes in its own working directory");
+    };
+    bool foundSplit=false;
+    for (auto h:windows) {
+        App view;
+        view.window=h;
+        // Use this non-owning window only for the duration of each operation.
+        if (view.caption().find(L"[2/2]")!=std::wstring::npos && view.caption().find(L"(2)")!=std::wstring::npos) {
+            foundSplit=true;
+            check(view,three);
+            view.send(WM_COMMAND,NextPane);
+            check(view,two);
+            view.send(WM_COMMAND,CloseTab);
+            check(view,one);
+        } else check(view,four);
+    }
+    if (!foundSplit) throw std::runtime_error("Missing tab or split layout");
+    for (auto h:windows) SendMessageW(h,WM_COMMAND,CloseTab,0);
+    restored.window=nullptr;
+    if (WaitForSingleObject(restored.pi.hProcess,5000)!=WAIT_OBJECT_0) throw std::runtime_error("Restore shutdown");
+    for (int i=0;i<100 && !fs::is_empty(sessions);++i) Sleep(50);
+    if (!fs::is_empty(sessions)) throw std::runtime_error("Explicitly closed tabs should not reopen");
+    std::error_code ec;
+    fs::remove_all(root,ec);
+    std::cout<<"Workspace restore, active split and closed-tab cleanup OK\n";
+}
+
 int wmain(int argc,wchar_t** argv) {
     if (argc==3 && std::wstring(argv[1])==L"--probe") return probe(argv[2]);
     if (argc!=2 && argc!=3) return 2;
     App app;
     try {
+        if (argc==3 && std::wstring(argv[2])==L"--workspace") {
+            checkWorkspace(argv[1]);
+            return 0;
+        }
         if (argc==3 && std::wstring(argv[2])==L"--preview") {
             preview(app,argv[1]);
             return 0;

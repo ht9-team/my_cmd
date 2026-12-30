@@ -9,6 +9,7 @@
 #include "keys.hpp"
 #include "renderer.hpp"
 #include "session.hpp"
+#include "workspace.hpp"
 #include "tools.hpp"
 #include "resources.hpp"
 #include <windowsx.h>
@@ -34,6 +35,20 @@ std::wstring nameOf(const std::wstring& command) {
     auto exe = command.substr(quoted,command.find(quoted?L'"':L' ',quoted)-quoted);
     return std::filesystem::path(exe).stem().wstring();
 }
+constexpr UINT SaveWindowMessage=WM_APP+2;
+std::wstring powerShell(bool modern) {
+    // FileSystem provider locations in PowerShell do not normally update the Win32 working directory.
+    std::wstring exe=modern?L"pwsh.exe":systemExe(L"WindowsPowerShell\\v1.0\\powershell.exe");
+    return exe+LR"ps( -NoLogo -NoExit -Command "$global:MyCmdPrompt = $function:prompt; function global:prompt { if ($PWD.Provider.Name -eq 'FileSystem') { [Environment]::CurrentDirectory = $PWD.ProviderPath }; & $global:MyCmdPrompt }")ps";
+}
+ShellKind shellKind(const std::wstring& name) {
+    if (!_wcsicmp(name.c_str(),L"cmd")) return ShellKind::cmd;
+    if (!_wcsicmp(name.c_str(),L"powershell")) return ShellKind::powershell;
+    if (!_wcsicmp(name.c_str(),L"pwsh")) return ShellKind::pwsh;
+    if (!_wcsicmp(name.c_str(),L"wsl")) return ShellKind::wsl;
+    return ShellKind::fallback;
+}
+
 struct Pane {
     UINT_PTR id;
     Rect box;
@@ -42,10 +57,20 @@ struct Pane {
     std::unique_ptr<Session> session;
     std::optional<Selection> selection;
     bool remote=false;
+    ShellKind kind;
+    std::filesystem::path directory;
+    const std::filesystem::path& cwd() {
+        if (!remote && session && kind!=ShellKind::fallback && kind!=ShellKind::wsl) {
+            auto live=session->workingDirectory();
+            if (!live.empty() && std::filesystem::path(live).is_absolute()) directory=live;
+        }
+        return directory;
+    }
 
-    Pane(HWND hwnd,UINT_PTR key,const std::wstring& command,int width,int height,int limit)
+    Pane(HWND hwnd,UINT_PTR key,const std::wstring& command,int width,int height,int limit,const std::filesystem::path& start)
         : id(key), label(nameOf(command)), screen(width,height,limit),
-          session(std::make_unique<Session>(hwnd,id,command,width,height)) {}
+          session(std::make_unique<Session>(hwnd,id,command,width,height,start.wstring())),
+          kind(shellKind(label)),directory(start) {}
     const std::wstring& title() const { return screen.title.empty() ? label : screen.title; }
     std::wstring_view tabTitle() const {
         if (remote || screen.title.empty()) return label;
@@ -132,6 +157,7 @@ class Window {
     Rect client, content;
     Chrome chrome;
     Gallery gallery;
+    Workspace workspace;
     Node* dragging=nullptr;
     bool resizeWaiting=false;
     std::optional<size_t> movingTab;
@@ -397,14 +423,104 @@ class Window {
         if (p) tabs[index].focus=p;
         layout();
     }
-    Tree createPane(std::wstring command,Rect area) {
+    void snapshotNode(const Node& node,Pane* selected,std::vector<SavedNode>& out) {
+        auto& entry=out.emplace_back();
+        if (node.pane) {
+            entry.focused=node.pane.get()==selected;
+            entry.shell=node.pane->remote?ShellKind::remote:node.pane->kind;
+            entry.directory=node.pane->cwd();
+        } else {
+            entry.split=node.stacked?2:1;
+            entry.ratio=node.ratio;
+            snapshotNode(*node.first,selected,out);
+            snapshotNode(*node.second,selected,out);
+        }
+    }
+    bool saveWindow() try {
+        if (!workspace.enabled() || tabs.empty()) return false;
+        Snapshot saved;
+        saved.current=int(current);
+        WINDOWPLACEMENT state{sizeof(state)};
+        if (fullscreen) state=placement;
+        else GetWindowPlacement(hwnd,&state);
+        saved.normal=state.rcNormalPosition;
+        saved.maximized=state.showCmd==SW_SHOWMAXIMIZED;
+        for (auto& tab:tabs) snapshotNode(*tab.root,tab.focus,saved.tabs.emplace_back());
+        workspace.save(saved);
+        return true;
+    } catch (const std::exception&) { return false; }
+    void saveAll() {
+        struct Totals { int saved=0,failed=0; } totals;
+        EnumWindows([](HWND window,LPARAM data)->BOOL {
+            wchar_t name[80]{};
+            if (GetClassNameW(window,name,80) && std::wstring_view(name)==ClassName) {
+                auto& results=*reinterpret_cast<Totals*>(data);
+                DWORD_PTR value=0;
+                if (SendMessageTimeoutW(window,SaveWindowMessage,0,0,SMTO_ABORTIFHUNG,2000,&value) && value)
+                    ++results.saved;
+                else ++results.failed;
+            }
+            return TRUE;
+        },reinterpret_cast<LPARAM>(&totals));
+        notice(L"已保存 "+std::to_wstring(totals.saved)+L" 个窗口"+(totals.failed?L"  ·  有窗口未保存":L""));
+    }
+    Tree rebuild(const std::vector<SavedNode>& nodes,size_t& i,Pane*& selected,bool& fallback) {
+        const auto& item=nodes.at(i++);
+        if (item.split) {
+            auto first=rebuild(nodes,i,selected,fallback);
+            auto second=rebuild(nodes,i,selected,fallback);
+            auto root=std::make_unique<Node>(std::move(first),std::move(second),item.split==2);
+            root->ratio=item.ratio;
+            return root;
+        }
+        auto directory=item.directory;
+        std::error_code ec;
+        if (!directory.is_absolute() || !std::filesystem::is_directory(directory,ec)) {
+            directory=std::filesystem::current_path();
+            fallback=true;
+        }
+        std::wstring command=defaultCmd();
+        if (item.shell==ShellKind::powershell) command=powerShell(false);
+        else if (item.shell==ShellKind::pwsh) command=powerShell(true);
+        else if (item.shell==ShellKind::wsl) command=systemExe(L"wsl.exe");
+        else if (item.shell==ShellKind::remote || item.shell==ShellKind::fallback) fallback=true;
+        Tree tree;
+        try { tree=createPane(command,content,directory); }
+        catch (const std::exception&) { fallback=true; tree=createPane(defaultCmd(),content); }
+        if (item.focused || !selected) selected=tree->pane.get();
+        return tree;
+    }
+    void restoreWindow(const Snapshot& state,int& show) {
+        auto rc=state.normal;
+        if (MonitorFromRect(&rc,MONITOR_DEFAULTTONULL)) {
+            WINDOWPLACEMENT location{sizeof(location)};
+            GetWindowPlacement(hwnd,&location);
+            location.rcNormalPosition=rc;
+            location.showCmd=SW_HIDE;
+            SetWindowPlacement(hwnd,&location);
+        }
+        if (state.maximized) show=SW_SHOWMAXIMIZED;
+        bool fallback=false;
+        for (auto& nodes:state.tabs) {
+            size_t i=0;
+            Pane* selected=nullptr;
+            auto tree=rebuild(nodes,i,selected,fallback);
+            tabs.push_back({std::move(tree),selected});
+        }
+        focus(size_t(state.current));
+        notice(fallback?L"已恢复布局，部分目录或程序已回退至本地终端":L"已恢复窗口和工作目录");
+    }
+    Tree createPane(std::wstring command,Rect area,std::filesystem::path start={}) {
+        if (start.empty()) start=std::filesystem::current_path();
         if (command.empty()) command=settings.shell;
         if (command.empty()) command=defaultCmd();
-        auto pane=std::make_unique<Pane>(hwnd,++counter,command,cols(area),rows(area),settings.history);
+        if (!_wcsicmp(command.c_str(),L"powershell.exe") || !_wcsicmp(command.c_str(),L"powershell")) command=powerShell(false);
+        if (!_wcsicmp(command.c_str(),L"pwsh.exe") || !_wcsicmp(command.c_str(),L"pwsh")) command=powerShell(true);
+        auto pane=std::make_unique<Pane>(hwnd,++counter,command,cols(area),rows(area),settings.history,start);
         return std::make_unique<Node>(std::move(pane));
     }
-    void newTab(const std::wstring& command={}) {
-        auto tree=createPane(command,content);
+    void newTab(const std::wstring& command={},const std::filesystem::path& start={}) {
+        auto tree=createPane(command,content,start);
         auto pane=tree->pane.get();
         tabs.push_back({std::move(tree),pane});
         focus(tabs.size()-1);
@@ -423,7 +539,7 @@ class Window {
         }
         if (stacked) area.h=(area.h-2)/2;
         else area.w=(area.w-2)/2;
-        auto child=createPane({},area);
+        auto child=createPane({},area,active().cwd());
         auto pane=child->pane.get();
         auto slot=locate(tabs[current].root,&active());
         *slot=std::make_unique<Node>(std::move(*slot),std::move(child),stacked);
@@ -433,7 +549,7 @@ class Window {
         dragging=nullptr;
         movingTab.reset();
         tabs.erase(tabs.begin()+index);
-        if (tabs.empty()) { DestroyWindow(hwnd); return; }
+        if (tabs.empty()) { workspace.discard(); DestroyWindow(hwnd); return; }
         if (index<current || current==tabs.size()) --current;
         focus(current);
     }
@@ -616,10 +732,20 @@ class Window {
                 notice(L"Settings reloaded");
                 break;
             }
+            case SaveAll: saveAll(); break;
+            case RestoreAll: {
+                int count=workspace.reopen();
+                notice(count?L"正在恢复 "+std::to_wstring(count)+L" 个窗口":L"没有待恢复的窗口");
+                break;
+            }
+            case RegisterShell: case UnregisterShell:
+                setIntegration(id==RegisterShell);
+                notice(id==RegisterShell?L"已注册当前用户的资源管理器菜单和运行命令":L"已取消系统注册");
+                break;
             case NewTab: newTab(); break;
             case Cmd: newTab(defaultCmd()); break;
-            case PowerShell: newTab(systemExe(L"WindowsPowerShell\\v1.0\\powershell.exe")+L" -NoLogo"); break;
-            case Pwsh: newTab(L"pwsh.exe -NoLogo"); break;
+            case PowerShell: newTab(powerShell(false)); break;
+            case Pwsh: newTab(powerShell(true)); break;
             case Wsl: newTab(systemExe(L"wsl.exe")); break;
             case Right: split(false); break;
             case Below: split(true); break;
@@ -681,6 +807,13 @@ class Window {
         add(ShowThemes,L"配色方案…\tCtrl+Shift+K");
         add(OpenSettings,L"编辑设置\tCtrl+,");
         add(ReloadSettings,L"重新加载设置\tCtrl+Shift+R");
+        HMENU system=CreatePopupMenu();
+        AppendMenuW(system,MF_STRING,SaveAll,L"保存全部窗口\tCtrl+Alt+S");
+        AppendMenuW(system,MF_STRING,RestoreAll,L"恢复已关闭窗口\tCtrl+Alt+R");
+        AppendMenuW(system,MF_SEPARATOR,0,nullptr);
+        AppendMenuW(system,MF_STRING,RegisterShell,L"注册右键菜单和运行命令");
+        AppendMenuW(system,MF_STRING|(integrationInstalled()?MF_ENABLED:MF_GRAYED),UnregisterShell,L"取消系统注册");
+        AppendMenuW(popup,MF_POPUP,reinterpret_cast<UINT_PTR>(system),L"会话与系统集成");
         POINT pt{x,y};
         ClientToScreen(hwnd,&pt);
         auto id=TrackPopupMenu(popup,TPM_RETURNCMD|TPM_RIGHTBUTTON,pt.x,pt.y,0,hwnd,nullptr);
@@ -705,6 +838,8 @@ class Window {
             if (vk=='C') { action(CopyPicture); return true; }
             if (vk=='V') { action(PasteImage); return true; }
             if (vk=='L') { action(PasteLine); return true; }
+            if (vk=='S') { action(SaveAll); return true; }
+            if (vk=='R') { action(RestoreAll); return true; }
         }
         if (ctrl && !alt && !shift && vk=='V' && settings.ctrlVPaste &&
             !active().remote && !active().screen.alternate()) {
@@ -943,7 +1078,11 @@ class Window {
                 return reinterpret_cast<LRESULT>(editBrush);
             }
             break;
+        case SaveWindowMessage: return saveWindow();
+        case WM_QUERYENDSESSION: saveWindow(); return TRUE;
+        case WM_ENDSESSION: if (wp) saveWindow(); return 0;
         case WM_TIMER:
+            if (wp==4) { saveWindow(); return 0; }
             KillTimer(hwnd,wp);
             if (wp==1) { feedback.clear(); redraw(); }
             if (wp==2) runSearch();
@@ -992,6 +1131,7 @@ class Window {
             if ((tabs.size()>1 || (!tabs.empty() && !tabs.front().root->pane)) &&
                 MessageBoxW(hwnd,L"关闭窗口将结束所有标签页和窗格中的会话。继续？",L"My Cmd",
                             MB_ICONWARNING|MB_YESNO|MB_DEFBUTTON2)!=IDYES) return 0;
+            saveWindow();
             break;
         case WM_DESTROY: tabs.clear(); PostQuitMessage(0); return 0;
         case OutputReady: output(wp); return 0;
@@ -1063,7 +1203,31 @@ public:
         SendMessageW(searchEdit,EM_SETLIMITTEXT,512,0);
         configure();
         layout();
-        if (command.starts_with(L"--ssh ") || command.starts_with(L"--sftp ")) {
+        bool restoring=command==L"--restore";
+        bool fresh=command==L"--new";
+        auto id=command.starts_with(L"--resume ")?command.substr(9):L"";
+        std::filesystem::path here;
+        if (command.starts_with(L"--here ")) {
+            auto path=command.substr(7);
+            if (path.size()>=2 && path.front()==L'"' && path.back()==L'"') path=path.substr(1,path.size()-2);
+            here=std::filesystem::absolute(path);
+            if (!std::filesystem::is_directory(here)) throw std::runtime_error("指定目录不存在");
+        }
+        Snapshot saved;
+        bool normal=command.empty();
+        if (settings.restoreSessions || restoring || !id.empty()) {
+            try {
+                if (!workspace.begin(normal || restoring,id,saved)) return 0;
+            } catch (const std::exception&) {
+                if (!id.empty()) return 1;
+                notice(L"本次无法自动保存会话");
+            }
+        }
+        if (!saved.tabs.empty()) {
+            restoreWindow(saved,show);
+        } else if (fresh || restoring || !here.empty()) {
+            newTab({},here);
+        } else if (command.starts_with(L"--ssh ") || command.starts_with(L"--sftp ")) {
             bool sftp=command.starts_with(L"--sftp ");
             auto target=command.substr(sftp?7:6);
             if (target.size()>=2 && target.front()==L'"' && target.back()==L'"') target=target.substr(1,target.size()-2);
@@ -1076,6 +1240,13 @@ public:
         }
         ShowWindow(hwnd,show);
         UpdateWindow(hwnd);
+        if (workspace.enabled()) {
+            saveWindow();
+            SetTimer(hwnd,4,4000,nullptr);
+            if (id.empty() && (!saved.tabs.empty() || restoring)) {
+                try { workspace.reopen(); } catch (const std::exception& e) { notice(wide(e.what())); }
+            }
+        }
         MSG msg{};
         while (GetMessageW(&msg,nullptr,0,0)>0) {
             if (msg.hwnd==searchEdit && (msg.message==WM_KEYDOWN || msg.message==WM_SYSKEYDOWN)) {
@@ -1103,6 +1274,10 @@ public:
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR command,int show) {
     try {
         if (auto code=runTool(command)) return *code;
+        if (std::wstring_view(command)==L"--register" || std::wstring_view(command)==L"--unregister") {
+            try { setIntegration(std::wstring_view(command)==L"--register"); return 0; }
+            catch (...) { return 1; }
+        }
         if (FAILED(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED)))
             throw std::runtime_error("Cannot initialize Windows imaging");
         struct Apartment { ~Apartment() { CoUninitialize(); } } apartment;

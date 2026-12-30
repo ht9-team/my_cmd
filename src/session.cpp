@@ -1,5 +1,6 @@
 #include "session.hpp"
 #include <array>
+#include <winternl.h>
 #include <algorithm>
 #include <condition_variable>
 #include <mutex>
@@ -77,7 +78,7 @@ struct Session::Impl {
 
     Impl(HWND hwnd, UINT_PTR key) : window(hwnd), id(key) {}
     ~Impl() { if (console) ClosePseudoConsole(console); }
-    void launch(const std::wstring& command, COORD size) {
+    void launch(const std::wstring& command, COORD size,const std::wstring& directory) {
         Handle childIn, childOut, thread;
         checked(CreatePipe(&childIn.h,&input.h,nullptr,0),"Input pipe");
         checked(CreatePipe(&output.h,&childOut.h,nullptr,0),"Output pipe");
@@ -103,7 +104,7 @@ struct Session::Impl {
         }
         checked(CreateProcessW(nullptr,line.data(),nullptr,nullptr,FALSE,
             EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT,
-            environment.empty()?nullptr:environment.data(),nullptr,&startup.StartupInfo,&pi),"CreateProcessW");
+            environment.empty()?nullptr:environment.data(),directory.empty()?nullptr:directory.c_str(),&startup.StartupInfo,&pi),"CreateProcessW");
         process.h = pi.hProcess;
         thread.h = pi.hThread;
         job.h = CreateJobObjectW(nullptr,nullptr);
@@ -173,9 +174,9 @@ struct Session::Impl {
         }
     }
 };
-Session::Session(HWND window, UINT_PTR id, const std::wstring& command, int columns, int rows)
+Session::Session(HWND window, UINT_PTR id, const std::wstring& command, int columns, int rows, const std::wstring& directory)
     : io(std::make_shared<Impl>(window,id)) {
-    io->launch(command,{SHORT(columns),SHORT(rows)});
+    io->launch(command,{SHORT(columns),SHORT(rows)},directory);
     try {
         std::thread([state=io]{state->pump();}).detach();
         std::thread([state=io]{state->drain();}).detach();
@@ -207,4 +208,30 @@ Output Session::read() {
     io->notified = false;
     io->changed.notify_all();
     return std::exchange(io->pending,{});
+}
+
+// GetCurrentDirectoryW only reports the calling process. Query just the directory
+// field of the x64 shell we created, using its existing handle. Older or
+// incompatible process layouts fall back to the pane's last known directory.
+std::wstring Session::workingDirectory() const {
+    auto child=io->process.h;
+    BOOL wow=FALSE;
+    if (!child || !IsWow64Process(child,&wow) || wow) return {};
+    using Query=NTSTATUS(NTAPI*)(HANDLE,PROCESSINFOCLASS,PVOID,ULONG,PULONG);
+    static auto query=reinterpret_cast<Query>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"),"NtQueryInformationProcess"));
+    PROCESS_BASIC_INFORMATION info{};
+    if (!query || query(child,ProcessBasicInformation,&info,sizeof(info),nullptr)<0 || !info.PebBaseAddress) return {};
+    PRTL_USER_PROCESS_PARAMETERS parameters=nullptr;
+    if (!ReadProcessMemory(child,&info.PebBaseAddress->ProcessParameters,&parameters,sizeof(parameters),nullptr)
+        || !parameters) return {};
+    // The SDK exposes the fields before ImagePathName as reserved.
+    static_assert(offsetof(RTL_USER_PROCESS_PARAMETERS,ImagePathName)==0x60);
+    auto cwd=reinterpret_cast<const BYTE*>(parameters)+0x38;
+    UNICODE_STRING name{};
+    if (!ReadProcessMemory(child,cwd,&name,sizeof(name),nullptr) || !name.Buffer ||
+        !name.Length || name.Length>name.MaximumLength || name.Length%sizeof(wchar_t)) return {};
+    std::wstring result(name.Length/sizeof(wchar_t),L'\0');
+    if (!ReadProcessMemory(child,name.Buffer,result.data(),name.Length,nullptr) ||
+        result.find(L'\0')!=result.npos) return {};
+    return result;
 }

@@ -29,6 +29,11 @@ jobs:
         run: cmake --install build --config Release --prefix portable
       - name: Check single-file package and system DLLs
         run: ./tests/check-package.ps1
+      - name: Restore independent windows and verify Explorer integration
+        run: |
+          .\build\Release\gui_tests.exe (Resolve-Path .\portable\my_cmd.exe).Path --workspace
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./tests/integration.ps1
       - name: Exercise selection, theme persistence, window printing and fullscreen
         run: |
           New-Item -ItemType Directory build\preview

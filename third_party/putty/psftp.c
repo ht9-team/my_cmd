@@ -88,7 +88,7 @@ static StripCtrlChars *string_scc;
 /* ----------------------------------------------------------------------
  * Manage sending requests and waiting for replies.
  */
-struct sftp_packet *sftp_wait_for_reply(struct sftp_request *req)
+static struct sftp_packet *sftp_wait_for_reply(struct sftp_request *req)
 {
     struct sftp_packet *pktin;
     struct sftp_request *rreq;

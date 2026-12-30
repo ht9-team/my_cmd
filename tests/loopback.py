@@ -76,7 +76,7 @@ async def check(root):
     store.mkdir()
     key = asyncssh.generate_private_key("ssh-ed25519")
     server = await asyncssh.create_server(LocalServer, host, 0, server_host_keys=[key],
-                process_factory=interactive, line_editor=False,
+                process_factory=interactive, line_editor=False, allow_scp=True,
                 sftp_factory=lambda chan: asyncssh.SFTPServer(chan, chroot=str(store)))
     async with server:
         port = str(server.get_port())
@@ -102,15 +102,24 @@ async def check(root):
         wrong = asyncssh.generate_private_key("ssh-ed25519").get_fingerprint()
         await run(exe, "--plink", "-ssh", *common, wrong, host, expect_ok=False)
         print("Rejected mismatched host key", flush=True)
-        payload = b"my_cmd transfer check\r\n" * 1024
+        payload = bytes(range(256)) * 300
         (root/"send.txt").write_bytes(payload)
         await run(exe, "--pscp", "-sftp", *common, pin, root/"send.txt", host+":/roundtrip.txt")
+        listing = await run(exe, "--pscp", "-sftp", "-ls", *common, pin, host+":/")
+        if b"roundtrip.txt" not in listing:
+            raise RuntimeError("Missing PSCP directory entry")
         commands = root/"commands.txt"
-        commands.write_text(f'get /roundtrip.txt "{root/"receive.txt"}"\nquit\n', encoding="utf-8")
-        await run(exe, "--psftp", *common, pin, "-b", commands, host)
+        commands.write_text(f'ls /\nget /roundtrip.txt "{root/"receive.txt"}"\nquit\n', encoding="utf-8")
+        listing = await run(exe, "--psftp", *common, pin, "-b", commands, host)
+        if b"roundtrip.txt" not in listing:
+            raise RuntimeError("Missing PSFTP directory entry")
         if (root/"receive.txt").read_bytes()!=payload:
             raise RuntimeError("SFTP payload mismatch")
         print("PSCP upload and PSFTP download match byte for byte", flush=True)
+        await run(exe, "--pscp", "-scp", *common, pin, root/"send.txt", host+":/scp.bin")
+        if (store/"scp.bin").read_bytes() != payload:
+            raise RuntimeError("SCP payload mismatch")
+        print("Forced SCP protocol upload OK", flush=True)
         await run(Path("build/Release/gui_tests.exe").resolve(), exe, "--remote")
         if set(pkg.iterdir()) != {exe, pkg/"settings.toml"}:
             raise RuntimeError("Unexpected runtime files in the application directory")

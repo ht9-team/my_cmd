@@ -266,7 +266,7 @@ static StripCtrlChars *string_scc;
  * latter module handles SFTP only and shouldn't assume that SFTP is
  * the only thing going on by calling seat_connection_fatal).
  */
-struct sftp_packet *sftp_wait_for_reply(struct sftp_request *req)
+static struct sftp_packet *sftp_wait_for_reply(struct sftp_request *req)
 {
     struct sftp_packet *pktin;
     struct sftp_request *rreq;

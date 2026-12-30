@@ -4,6 +4,8 @@
 
 基于 C++20、Win32 和 ConPTY 的 Windows 本地终端。使用 Direct2D / DirectWrite 绘制窗口内容，支持本地和 SSH 会话、可拖动分屏、中文输入、历史搜索、ANSI 颜色及文件传输。
 
+![Windows CI 窗口中的分屏、搜索匹配和状态栏](docs/search.png)
+
 ## 下载和启动
 
 在 [Windows Actions](https://github.com/ht9-team/my_cmd/actions/workflows/windows.yml) 选择最近一次成功运行，登录 GitHub 后从 Artifacts 下载 `my_cmd-windows-x64`。请完整解压并保留 tools 子目录。双击 my_cmd.exe 默认进入系统命令提示符。目标平台为 Windows 10 1809 或更高版本的 x64 系统，建议使用更新的 Windows 11。可执行文件未签名。
@@ -55,7 +57,7 @@
 
 构建入口为 [GitHub Actions 工作流](.github/workflows/windows.yml)。推送 main、提交 PR 或手动触发 Windows 工作流即可。Windows Server 2022 runner 使用 MSVC 和 CMake，从源码构建并静态链接 [toml++ 3.4.0](https://github.com/marzer/tomlplusplus/tree/v3.4.0)，源码归档的 SHA-256 固定在 CMakeLists.txt。终端核心由项目自行实现。运行依赖 Windows 系统组件，便携包附带 toml++ 许可证。
 
-CTest 包含终端状态、UTF-8 分块、键盘编码及配置解析测试，并启动真实 Win32 窗口，通过 ConPTY 和 cmd.exe 验证交互、输出、标签、分屏及退出。打包后再次运行便携版 EXE，验证中文字符输入、回显、窗口标题与 Unicode 剪贴板。CI 还会打印普通、搜索和窄窗口视图到 win32-previews，检查四个 EXE 的直接依赖，并在 127.0.0.1 的临时测试服务上验证 SSH 交互、主机指纹、PTY 尺寸同步及文件传输。Python 和 AsyncSSH 仅用于 CI 测试，不会打入便携包。全部通过后上传程序。
+CTest 包含终端状态、UTF-8 分块、键盘编码及配置解析测试，并启动真实 Win32 窗口，通过 ConPTY 和 cmd.exe 验证交互、输出、标签、分屏及退出。打包后再次运行便携版 EXE，验证中文字符输入、回显、窗口标题与 Unicode 剪贴板。CI 还会打印普通、搜索和窄窗口视图到 win32-previews，检查四个 EXE 的直接依赖，并在 127.0.0.1 的临时测试服务上验证 SSH 中文交互、主机指纹、PTY 尺寸同步、原生 SFTP 连接对话框及文件传输。Python 和 AsyncSSH 仅用于 CI 测试，不会打入便携包。全部通过后上传程序。
 
 ## 兼容范围
 

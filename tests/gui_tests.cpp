@@ -50,9 +50,9 @@ struct App {
             return window!=nullptr;
         },"Win32 window");
     }
-    void send(UINT msg,WPARAM wp) {
+    void send(UINT msg,WPARAM wp,LPARAM lp=0) {
         DWORD_PTR result=0;
-        if (!SendMessageTimeoutW(window,msg,wp,0,SMTO_ABORTIFHUNG,3500,&result))
+        if (!SendMessageTimeoutW(window,msg,wp,lp,SMTO_ABORTIFHUNG,3500,&result))
             throw std::runtime_error("Window is not responding");
     }
     void type(const std::wstring& command,bool keyboard=false) {
@@ -99,7 +99,7 @@ static bool checkClipboard(HWND expectedOwner,const wchar_t* expected=L"回显�
     CloseClipboard();
     return ok;
 }
-static void capture(HWND window,const char* name) {
+static int capture(HWND window,const char* name) {
     RECT rc{};
     GetClientRect(window,&rc);
     HDC dc=CreateCompatibleDC(nullptr);
@@ -117,6 +117,9 @@ static void capture(HWND window,const char* name) {
     auto old=SelectObject(dc,bitmap);
     if (!PrintWindow(window,dc,PW_CLIENTONLY)) throw std::runtime_error("PrintWindow failed");
     GdiFlush();
+    int divider=-1;
+    auto row=static_cast<const DWORD*>(pixels)+(rc.bottom/2)*rc.right;
+    for (int x=1;x<rc.right;++x) if ((row[x]&0xffffff)==0x374356) { divider=x; break; }
     BITMAPFILEHEADER header{};
     header.bfType=0x4d42;
     header.bfOffBits=sizeof(header)+sizeof(h);
@@ -130,6 +133,7 @@ static void capture(HWND window,const char* name) {
     DeleteObject(bitmap);
     DeleteDC(dc);
     if (!out) throw std::runtime_error("Cannot write window image");
+    return divider;
 }
 static void checkPackage(App& app,const wchar_t* exe) {
     wchar_t testExe[MAX_PATH]{};
@@ -180,7 +184,21 @@ static void preview(App& app,const wchar_t* exe) {
     app.type(L"prompt $G$S & cls & plink -V & title SSH tools");
     app.wait([&]{return app.caption().find(L"SSH tools")!=std::wstring::npos;},"SSH tools preview");
     Sleep(200);
-    capture(app.window,"terminal.bmp");
+    int split=capture(app.window,"terminal.bmp");
+    RECT client{};
+    GetClientRect(app.window,&client);
+    if (std::abs(split-client.right/2)>10) throw std::runtime_error("Missing central divider");
+    auto drag=[&](int from,int to) {
+        app.send(WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(from,client.bottom/2));
+        app.send(WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(to,client.bottom/2));
+        app.send(WM_LBUTTONUP,0,MAKELPARAM(to,client.bottom/2));
+        app.send(WM_MOUSEMOVE,0,MAKELPARAM(3,client.bottom/2)); // remove hover tint
+    };
+    drag(client.right/2,client.right*2/5);
+    int adjusted=capture(app.window,"adjusted.bmp");
+    if (std::abs(adjusted-client.right*2/5)>10) throw std::runtime_error("Divider drag did not change layout");
+    drag(adjusted+2,client.right/2);
+    std::cout<<"Divider drag and restore OK"<<std::endl;
     app.send(WM_COMMAND,SearchBuffer);
     auto edit=GetDlgItem(app.window,IDC_SEARCH);
     SendMessageW(edit,WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"Release"));
@@ -197,6 +215,43 @@ static void preview(App& app,const wchar_t* exe) {
     if (GetWindowLongPtrW(app.window,GWL_STYLE)&WS_POPUP) throw std::runtime_error("Fullscreen exit");
     app.send(WM_COMMAND,CloseTab);
     app.wait([&]{return app.caption().find(L"Workspace")!=std::wstring::npos;},"Restore first tab");
+}
+static void checkSftpDialog(const wchar_t* exe) {
+    App local;
+    local.launch(exe);
+    PostMessageW(local.window,WM_COMMAND,Sftp,0);
+    HWND dlg=nullptr;
+    local.wait([&]{
+        dlg=GetWindow(local.window,GW_ENABLEDPOPUP);
+        return dlg && dlg!=local.window && IsWindowVisible(dlg) && GetDlgItem(dlg,IDC_PROFILE);
+    },"Native SFTP connection dialog");
+    if (SendDlgItemMessageW(dlg,IDC_PROTOCOL,CB_GETCURSEL,0,0)!=1 ||
+        SendDlgItemMessageW(dlg,IDC_PROFILE,CB_SETCURSEL,1,0)!=1)
+        throw std::runtime_error("Unexpected protocol or profile");
+    SendMessageW(dlg,WM_COMMAND,MAKEWPARAM(IDC_PROFILE,CBN_SELCHANGE),
+                 reinterpret_cast<LPARAM>(GetDlgItem(dlg,IDC_PROFILE)));
+    wchar_t host[64]{};
+    SendDlgItemMessageW(dlg,IDC_HOST,WM_GETTEXT,64,reinterpret_cast<LPARAM>(host));
+    if (std::wstring(host)!=L"127.0.0.1") throw std::runtime_error("Profile was not populated");
+    PostMessageW(dlg,WM_COMMAND,IDOK,0);
+    local.wait([&]{return local.caption().find(L"[2/2]")!=std::wstring::npos;},"SFTP profile in a new tab");
+    bool confirmed=false;
+    auto waitText=[&](const wchar_t* marker,const char* description) {
+        local.wait([&]{
+            local.send(WM_COMMAND,SelectScreen);
+            local.send(WM_COMMAND,Copy);
+            if (!confirmed && checkClipboard(local.window,L"Press Return")) {
+                confirmed=true;
+                local.type(L"");
+            }
+            return checkClipboard(local.window,marker);
+        },description);
+    };
+    waitText(L"psftp>","Interactive SFTP prompt");
+    local.type(L"pwd");
+    waitText(L"Remote directory is /","SFTP working directory");
+    local.type(L"quit");
+    local.wait([&]{return local.caption().find(L"[2/2]")==std::wstring::npos;},"Return to local shell");
 }
 static void checkRemote(App& app,const wchar_t* exe) {
     app.launch(exe,L"--ssh Loop");
@@ -233,6 +288,7 @@ int wmain(int argc,wchar_t** argv) {
         }
         if (argc==3 && std::wstring(argv[2])==L"--remote") {
             checkRemote(app,argv[1]);
+            checkSftpDialog(argv[1]);
             return 0;
         }
         if (argc==3 && std::wstring(argv[2])==L"--package") {

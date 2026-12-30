@@ -12,6 +12,7 @@ implemented 表示实现已入库，验收结果以对应提交的 Windows CI �
 - .github/workflows/windows.yml 在 Windows Server 2022 编译，在 Windows Server 2025 复用同一份便携程序及测试驱动。发布需两个版本均通过。手动运行可指定 1 至 120 分钟。
 - tests/gui_tests.cpp 在两个独立窗口交替分屏、输出、关闭窗格和标签，验证末行和原 shell 的状态。预热后允许每进程最多增加 6 个线程、24 个句柄和 8 个 GDI 对象，以容纳延迟初始化的系统缓存。结果只覆盖本次运行时段。
 - 修正 MD4C 在 UTF-16 模式下扫描强调文本内网址时的字符类型。缩略图按像素对齐色块边缘，imgcat 结束后恢复控制台输出模式。图片剪贴板省去一份临时 DIB，预览中的复制路径与关闭快捷键跟随用户配置。
+- tests/core_tests.cpp 走实际 Direct2D 离屏渲染路径，在 100%、125%、150%、175%、200% 的缩放参数下逐像素验证相邻半块。跨显示器移动窗口的验证需真实桌面环境。
 
 ### 真彩色缩略图和多窗格性能 · implemented
 - src/thumbnail.cpp 通过 WIC 缩放图像，src/tools.cpp 为默认 CMD 安装 imgcat，src/screen.cpp 解析单段 OSC 1337 inline 图片。src/renderer.cpp 用实色色块绘制上下半格，缩略图随历史滚动。ConPTY 可能过滤 OSC，因此本地命令使用 ANSI 输出。

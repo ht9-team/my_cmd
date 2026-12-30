@@ -1,5 +1,7 @@
 #include "screen.hpp"
+#include "renderer.hpp"
 #include "thumbnail.hpp"
+#include <cmath>
 #include <chrono>
 #include "workspace.hpp"
 #include "keys.hpp"
@@ -289,6 +291,53 @@ static void snapshots(const std::filesystem::path& root) {
     CHECK(fs::is_empty(root/L"MyCmd"/L"Sessions"));
     fs::remove_all(root);
 }
+static void checkThumbnailPixels(const Screen& screen) {
+    // Use the production DC render path. A fractional split origin exposes
+    // antialiasing seams even on hosts with integral default font metrics.
+    constexpr SIZE size{160,128};
+    struct Dib {
+        HDC dc=CreateCompatibleDC(nullptr);
+        HBITMAP bitmap=nullptr;
+        HGDIOBJ old=nullptr;
+        ~Dib() {
+            if (old) SelectObject(dc,old);
+            if (bitmap) DeleteObject(bitmap);
+            if (dc) DeleteDC(dc);
+        }
+    } dib;
+    BITMAPINFO info{};
+    auto& header=info.bmiHeader;
+    header.biSize=sizeof(header);
+    header.biWidth=size.cx;
+    header.biHeight=-size.cy;
+    header.biPlanes=1;
+    header.biBitCount=32;
+    void* bits=nullptr;
+    CHECK(dib.dc);
+    dib.bitmap=CreateDIBSection(dib.dc,&info,DIB_RGB_COLORS,&bits,nullptr,0);
+    CHECK(dib.bitmap && bits);
+    dib.old=SelectObject(dib.dc,dib.bitmap);
+    CHECK(dib.old);
+    Renderer renderer;
+    Settings settings;
+    Rect area{0.25f,0.25f,float(size.cx),float(size.cy)};
+    for (UINT dpi:{96,120,144,168,192}) {
+        renderer.configure(settings,dpi);
+        renderer.begin(nullptr,settings.background,dib.dc,&size);
+        renderer.paint(screen,area,settings,false,std::nullopt,true);
+        renderer.end(nullptr);
+        GdiFlush();
+        auto edge=[&](int column){return std::lround(area.x+renderer.gutter+renderer.cell*column);};
+        int top=std::lround(area.y+renderer.gutter),height=int(renderer.line);
+        CHECK(edge(2)<=size.cx && top+height<=size.cy);
+        for (int y=0;y<height;++y) for (int x=edge(0);x<edge(2);++x) {
+            auto& style=screen.row(0)[x<edge(1)?0:1].style;
+            auto expected=y<(height+1)/2?style.fg:style.bg;
+            CHECK((static_cast<const DWORD*>(bits)[(top+y)*size.cx+x]&0xffffff)==expected);
+        }
+    }
+    std::cout<<"Thumbnail pixels at 100%, 125%, 150%, 175% and 200% OK\n";
+}
 static void inlineImages() {
     CHECK(SUCCEEDED(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED)));
     // 2 x 2 BMP with red/green above blue/white. Exercise both OSC terminators.
@@ -297,6 +346,7 @@ static void inlineImages() {
     for (auto c:"\x1b]1337;File=width=2;inline=1:"+bmp+"\x1b\\") s.feed(std::string(1,c));
     CHECK(s.row(0)[0].text==L"▀" && s.row(0)[0].style.fg==0xff0000 && s.row(0)[0].style.bg==0x0000ff);
     CHECK(s.row(0)[1].style.fg==0x00ff00 && s.row(0)[1].style.bg==0xffffff);
+    checkThumbnailPixels(s);
     s.feed("\x1b]1337;File=inline=0:"+bmp+"\a");
     s.feed("\x1b]1337;File=inline=1:====\a");
     s.feed("\x1b]1337;File=inline=1:"+std::string(MaxInlineSequence,'A')+"\aX");

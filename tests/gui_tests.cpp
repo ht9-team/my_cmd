@@ -36,6 +36,7 @@ struct App {
                 break;
             }
         }
+        if (window) std::wcerr<<L"Timed out in window "<<pi.dwProcessId<<L": "<<caption()<<std::endl;
         throw std::runtime_error(description);
     }
     void launch(const wchar_t* exe,const std::wstring& args=L"cmd.exe /D /Q") {
@@ -794,7 +795,9 @@ static void soak(const wchar_t* exe,unsigned seconds) {
         app.launch(exe,L"--new");
         app.type(L"set MYCMD_SURVIVOR=ALIVE");
         app.type(L"title BASE_READY");
-        app.wait([&]{return app.caption().starts_with(L"BASE_READY");},"Persistent shell ready");
+        // An elevated ConPTY can prepend a localized administrator label.
+        app.wait([&]{return app.caption().find(L"BASE_READY ")!=std::wstring::npos;},"Persistent shell ready");
+        std::wcout<<L"Initial shell caption: "<<app.caption()<<std::endl;
     }
     auto cycle=[&](unsigned n) {
         auto id=std::to_wstring(n);
@@ -807,7 +810,7 @@ static void soak(const wchar_t* exe,unsigned seconds) {
         }
         for (auto& app:windows) {
             app.wait([&]{
-                if (!app.caption().starts_with(L"LOADED_"+id+L" ")) return false;
+                if (app.caption().find(L"LOADED_"+id+L" ")==std::wstring::npos) return false;
                 app.send(WM_COMMAND,SelectScreen);
                 app.send(WM_COMMAND,Copy);
                 return checkClipboard(app.window,(L"row-"+id+L"-250").c_str());
@@ -818,7 +821,7 @@ static void soak(const wchar_t* exe,unsigned seconds) {
             } else app.send(WM_COMMAND,ClosePane);
             app.send(WM_COMMAND,CloseTab);
             app.type(L"title %MYCMD_SURVIVOR%_"+id);
-            app.wait([&]{return app.caption().starts_with(L"ALIVE_"+id+L" ");},"Original shell state lost",true);
+            app.wait([&]{return app.caption().find(L"ALIVE_"+id+L" ")!=std::wstring::npos;},"Original shell state lost",true);
         }
     };
     cycle(0);
@@ -935,7 +938,7 @@ int wmain(int argc,wchar_t** argv) {
         return 0;
     } catch (const std::exception& e) {
         std::cerr<<"Failed: "<<e.what()<<", Win32 error "<<GetLastError()<<"\n";
-        std::wcerr<<L"Last caption: "<<app.caption()<<L"\n";
+        if (app.window) std::wcerr<<L"Last caption: "<<app.caption()<<L"\n";
         return 1;
     }
 }

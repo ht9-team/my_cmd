@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Configure and fetch verified source
+      - name: Configure vendored sources
         run: cmake -S . -B build -A x64 -DBUILD_TESTING=ON
       - name: Build native terminal, toml++ and PuTTY tools from source
         run: cmake --build build --config Release --parallel 4
@@ -26,7 +26,7 @@ jobs:
       - name: Stage portable app
         id: stage
         run: cmake --install build --config Release --prefix portable
-      - name: Inspect static linkage and bundled tool versions
+      - name: Check single-file package and system DLLs
         run: ./tests/check-package.ps1
       - name: Exercise layout, window printing and fullscreen
         run: |
@@ -53,7 +53,7 @@ jobs:
         if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
         with:
           python-version: '3.12'
-      - name: Test SSH, host key checking and file transfers on loopback
+      - name: Test embedded clients, licenses and loopback transfers
         if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
         timeout-minutes: 3
         run: |
@@ -63,5 +63,5 @@ jobs:
       - uses: actions/upload-artifact@v6
         with:
           name: my_cmd-windows-x64
-          path: portable/
+          path: portable/my_cmd.exe
           if-no-files-found: error

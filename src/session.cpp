@@ -6,6 +6,7 @@
 #include <system_error>
 #include <thread>
 #include <utility>
+#include <cwchar>
 
 namespace {
 struct Handle {
@@ -18,6 +19,25 @@ struct Handle {
 };
 void checked(BOOL ok, const char* operation) {
     if (!ok) throw std::system_error(int(GetLastError()),std::system_category(),operation);
+}
+// Pass profile arguments as data in a per-session environment. The shell
+// sees only a fixed command, even for paths containing %, & or spaces.
+std::wstring remoteEnvironment(const std::wstring& command) {
+    auto block=GetEnvironmentStringsW();
+    checked(block!=nullptr,"GetEnvironmentStrings");
+    std::unique_ptr<wchar_t,decltype(&FreeEnvironmentStringsW)> owner(block,FreeEnvironmentStringsW);
+    std::wstring entry=L"MY_CMD_REQUEST="+command, result;
+    bool inserted=false;
+    for (auto p=block; *p; p+=wcslen(p)+1) {
+        if (!_wcsnicmp(p,L"MY_CMD_REQUEST=",15)) continue;
+        if (!inserted && _wcsicmp(p,entry.c_str())>0) {
+            result.append(entry).push_back(L'\0');
+            inserted=true;
+        }
+        result.append(p).push_back(L'\0');
+    }
+    if (!inserted) result.append(entry).push_back(L'\0');
+    return result; // std::wstring supplies the second terminating NUL.
 }
 struct Attributes {
     LPPROC_THREAD_ATTRIBUTE_LIST list = nullptr;
@@ -71,10 +91,19 @@ struct Session::Impl {
         startup.StartupInfo.cb = sizeof(startup);
         startup.lpAttributeList = attributes.list;
         PROCESS_INFORMATION pi{};
-        std::wstring line = command;
+        std::wstring line = command, environment;
+        if (command.starts_with(L"--plink ") || command.starts_with(L"--psftp ")) {
+            // A GUI-subsystem binary needs a console owner to attach to.
+            // START /B /WAIT keeps cmd in the ConPTY for the tool's lifetime.
+            wchar_t system[MAX_PATH]{};
+            UINT n=GetSystemDirectoryW(system,MAX_PATH);
+            checked(n && n<MAX_PATH,"GetSystemDirectory");
+            line=L"\""+std::wstring(system)+LR"(\cmd.exe" /D /V:OFF /C start "" /B /WAIT "%MY_CMD_EXE%" --remote-session)";
+            environment=remoteEnvironment(command);
+        }
         checked(CreateProcessW(nullptr,line.data(),nullptr,nullptr,FALSE,
             EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT,
-            nullptr,nullptr,&startup.StartupInfo,&pi),"CreateProcessW");
+            environment.empty()?nullptr:environment.data(),nullptr,&startup.StartupInfo,&pi),"CreateProcessW");
         process.h = pi.hProcess;
         thread.h = pi.hThread;
         job.h = CreateJobObjectW(nullptr,nullptr);

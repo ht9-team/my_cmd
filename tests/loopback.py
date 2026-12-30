@@ -67,6 +67,7 @@ async def run(*args, expect_ok=True):
         raise RuntimeError("Did not receive explicit host key rejection")
     if (child.returncode == 0) != expect_ok:
         raise RuntimeError(f"{args[0]} returned {child.returncode}")
+    return output
 
 
 async def check(root):
@@ -81,25 +82,39 @@ async def check(root):
         port = str(server.get_port())
         pin = key.get_fingerprint()
         pkg = root / "My Cmd"
-        shutil.copytree("portable", pkg)
+        pkg.mkdir()
+        exe = pkg / "renamed terminal.exe"
+        shutil.copy2("portable/my_cmd.exe", exe)
+        for tool in ("plink", "pscp", "psftp"):
+            output = await run(exe, "--" + tool, "-V")
+            if (tool + ": Release 0.85").encode() not in output:
+                raise RuntimeError("Unexpected embedded client version")
+        notices = (await run(exe, "--licenses")).replace(b"\r", b"")
+        for path in ("putty/LICENCE", "tomlplusplus/LICENSE"):
+            if (Path("third_party")/path).read_bytes().replace(b"\r", b"") not in notices:
+                raise RuntimeError("Missing upstream license " + path)
+        if list(pkg.iterdir()) != [exe]:
+            raise RuntimeError("Unexpected files before adding the optional profile")
         with (pkg / "settings.toml").open("a", encoding="utf-8") as config:
             config.write(f'\n[[remote]]\nname="Loop"\nhost="{host}"\nport={port}\n'
                          f'user="fixture"\nhost_key="{pin}"\n')
-        tools = pkg / "tools"
         common = ["-batch", "-P", port, "-l", "fixture", "-hostkey"]
         wrong = asyncssh.generate_private_key("ssh-ed25519").get_fingerprint()
-        await run(tools/"plink.exe", "-ssh", *common, wrong, host, expect_ok=False)
+        await run(exe, "--plink", "-ssh", *common, wrong, host, expect_ok=False)
         print("Rejected mismatched host key", flush=True)
         payload = b"my_cmd transfer check\r\n" * 1024
         (root/"send.txt").write_bytes(payload)
-        await run(tools/"pscp.exe", "-sftp", *common, pin, root/"send.txt", host+":/roundtrip.txt")
+        await run(exe, "--pscp", "-sftp", *common, pin, root/"send.txt", host+":/roundtrip.txt")
         commands = root/"commands.txt"
         commands.write_text(f'get /roundtrip.txt "{root/"receive.txt"}"\nquit\n', encoding="utf-8")
-        await run(tools/"psftp.exe", *common, pin, "-b", commands, host)
+        await run(exe, "--psftp", *common, pin, "-b", commands, host)
         if (root/"receive.txt").read_bytes()!=payload:
             raise RuntimeError("SFTP payload mismatch")
         print("PSCP upload and PSFTP download match byte for byte", flush=True)
-        await run(Path("build/Release/gui_tests.exe").resolve(), pkg/"my_cmd.exe", "--remote")
+        await run(Path("build/Release/gui_tests.exe").resolve(), exe, "--remote")
+        if set(pkg.iterdir()) != {exe, pkg/"settings.toml"}:
+            raise RuntimeError("Unexpected runtime files in the application directory")
+        print("Renamed standalone executable and optional profile OK", flush=True)
 
 
 if __name__ == "__main__":

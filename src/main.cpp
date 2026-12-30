@@ -6,6 +6,7 @@
 #include "keys.hpp"
 #include "renderer.hpp"
 #include "session.hpp"
+#include "tools.hpp"
 #include <windowsx.h>
 #include <dwmapi.h>
 #include <imm.h>
@@ -20,6 +21,9 @@ std::wstring systemExe(const wchar_t* name) {
     wchar_t dir[MAX_PATH]{};
     GetSystemDirectoryW(dir,MAX_PATH);
     return L"\"" + std::wstring(dir) + L"\\" + name + L"\"";
+}
+std::wstring defaultCmd() {
+    return systemExe(L"cmd.exe")+LR"( /D /K start "" /B /WAIT "%MY_CMD_EXE%" --init-cmd)";
 }
 std::wstring nameOf(const std::wstring& command) {
     bool quoted = command.front() == '"';
@@ -326,7 +330,7 @@ class Window {
     }
     Tree createPane(std::wstring command,Rect area) {
         if (command.empty()) command=settings.shell;
-        if (command.empty()) command=systemExe(L"cmd.exe");
+        if (command.empty()) command=defaultCmd();
         auto pane=std::make_unique<Pane>(hwnd,++counter,command,cols(area),rows(area),settings.history);
         return std::make_unique<Node>(std::move(pane));
     }
@@ -337,10 +341,7 @@ class Window {
         focus(tabs.size()-1);
     }
     void openRemote(const Remote& remote) {
-        auto tools=appDirectory()/L"tools";
-        if (!std::filesystem::is_regular_file(tools/(remote.sftp?L"psftp.exe":L"plink.exe")))
-            throw std::runtime_error("缺少便携包中的 tools 目录，请解压完整压缩包。");
-        newTab(remote.command(tools));
+        newTab(remote.command());
         active().label=remote.label();
         active().remote=true;
         caption();
@@ -531,6 +532,7 @@ class Window {
                 break;
             case OpenSettings: {
                 auto path=appDirectory()/L"settings.toml";
+                createSettingsIfMissing(path);
                 auto line=L"\""+path.wstring()+L"\"";
                 if (INT_PTR(ShellExecuteW(hwnd,L"open",L"notepad.exe",line.c_str(),nullptr,SW_SHOWNORMAL))<=32)
                     throw std::runtime_error("无法打开设置文件。");
@@ -546,7 +548,7 @@ class Window {
                 break;
             }
             case NewTab: newTab(); break;
-            case Cmd: newTab(systemExe(L"cmd.exe")); break;
+            case Cmd: newTab(defaultCmd()); break;
             case PowerShell: newTab(systemExe(L"WindowsPowerShell\\v1.0\\powershell.exe")+L" -NoLogo"); break;
             case Pwsh: newTab(L"pwsh.exe -NoLogo"); break;
             case Wsl: newTab(systemExe(L"wsl.exe")); break;
@@ -982,9 +984,12 @@ public:
 };
 }
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR command,int show) {
-    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     try {
-        exposeBundledTools();
+        if (auto code=runTool(command)) return *code;
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        if (!SetEnvironmentVariableW(L"MY_CMD_EXE",appExecutable().c_str()) ||
+            !SetEnvironmentVariableW(L"MY_CMD_SESSION",L"1"))
+            throw std::runtime_error("Cannot initialise terminal environment");
         auto config=loadSettings(appDirectory()/L"settings.toml");
         return Window(std::move(config)).run(instance,show,command);
     } catch (const std::exception& ex) {

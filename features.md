@@ -20,12 +20,12 @@ implemented 表示实现已入库，验收结果以对应提交的 Windows CI �
 
 ### 配置与交付 · implemented
 - 目标与结果：从 settings.toml 读取主题、字体与默认命令，通过 Actions 下载 x64 便携包。
-- 实现：src/settings.cpp、CMakeLists.txt、.github/workflows/windows.yml、tests/。校验并编译第三方源码，执行 CTest。
-- 风险与后续：远端归档不可用会中断构建，升级依赖时复核来源、哈希和许可。
+- 实现：src/settings.cpp、CMakeLists.txt、.github/workflows/windows.yml、tests/。从仓库内编译第三方源码，执行 CTest。
+- 风险与后续：升级依赖时复核来源、哈希和许可，检查单文件包的动态依赖。
 
 ### SSH 与文件传输 · implemented
 - 目标与结果：连接对话框、命令行和 TOML 配置共享主机、端口、用户名、PPK 路径和主机指纹，支持 SSH、SFTP 和命令行 PSCP。
-- 实现：src/remote.cpp、src/connect.cpp、cmake/Putty.cmake、cmake/PlinkConsole.cmake。独立编译上游 C 工具，应用层保持 C++20。
+- 实现：src/remote.cpp、src/connect.cpp、src/tools.cpp、third_party/putty/mycmd.c。上游 C 客户端静态链接到 C++20 应用，使用同一 EXE 的独立进程运行。
 - 风险与后续：升级时检查前端补丁、许可、运行库依赖和交互式终端兼容性。
 
 ### 界面与易用性 · implemented
@@ -40,7 +40,7 @@ implemented 表示实现已入库，验收结果以对应提交的 Windows CI �
 GUI、会话和终端核心均使用 C++20，系统 API 提供窗口、输入、绘制和伪控制台。第三方组件从固定版本源码构建并静态链接。
 
 ## Delivery Plan
-Windows x64 构建及核心、GUI 集成测试在 GitHub Actions 执行。通过后打包 EXE、示例配置、说明和依赖许可。
+Windows x64 构建及核心、GUI 集成测试在 GitHub Actions 执行。通过后只打包 my_cmd.exe，配置模板和许可证内嵌。
 
 ## Change Log
 - 2026-12-30 初始实现，加入 Windows 构建与真实 shell 回归测试。
@@ -51,3 +51,4 @@ Windows x64 构建及核心、GUI 集成测试在 GitHub Actions 执行。通过
 - 2026-12-30 标签栏引入原生矢量图标、未读标记、拖动排序、SSH 和搜索。底栏显示窗格尺寸和缩放；支持拖动分隔条、方向键调整、全屏和配置重载。CI 打印窗口留作视觉核对。
 - 2026-12-30 修复远程尺寸定时器上下文，补充中文双向测试。窄标签显示简短会话名，将提升权限标记移至状态栏，增加多会话关闭确认。
 - 2026-12-30 从 Win32 客户区像素核对分隔条拖动，使用 SFTP 配置对话框验证交互与退出，并附上真实搜索视图。
+- 2026-12-30 将 PuTTY 与 toml++ 源码纳入仓库，三个远程工具合并到单一 EXE。增加空目录启动、内置命令、许可、重命名后远程连接以及运行目录检查。

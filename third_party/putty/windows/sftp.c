@@ -27,11 +27,7 @@ SeatPromptResult filexfer_get_userpass_input(Seat *seat, prompts_t *p)
     return spr;
 }
 
-void platform_get_x11_auth(struct X11Display *display, Conf *conf)
-{
-    /* Do nothing, therefore no auth. */
-}
-const bool platform_uses_x11_unix_by_default = true;
+/* X11 platform hooks are shared with Plink via windows/x11.c. */
 
 /* ----------------------------------------------------------------------
  * File access abstraction.
@@ -644,7 +640,7 @@ void platform_psftp_pre_conn_setup(LogPolicy *lp)
 /* ----------------------------------------------------------------------
  * Main program. Parse arguments etc.
  */
-int main(int argc, char *argv[])
+int mycmd_file_transfer(void)
 {
     int ret;
 

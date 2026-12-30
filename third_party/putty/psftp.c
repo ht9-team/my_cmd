@@ -2453,8 +2453,6 @@ int do_sftp(int mode, int modeflags, Filename *batchfile)
 
 static bool verbose = false;
 
-void ldisc_echoedit_update(Ldisc *ldisc) { }
-void ldisc_check_sendok(Ldisc *ldisc) { }
 
 /*
  * Receive a block of data from the SSH link. Block until all data
@@ -2772,24 +2770,8 @@ static int psftp_connect(char *userhost, char *user, int portnumber)
     return 0;
 }
 
-void cmdline_error(const char *p, ...)
-{
-    va_list ap;
-    fprintf(stderr, "psftp: ");
-    va_start(ap, p);
-    vfprintf(stderr, p, ap);
-    va_end(ap);
-    fprintf(stderr, "\n       try typing \"psftp -h\" for help\n");
-    exit(1);
-}
-
-const bool share_can_be_downstream = true;
-const bool share_can_be_upstream = false;
-
 static stdio_sink stderr_ss;
 static StripCtrlChars *stderr_scc;
-
-const unsigned cmdline_tooltype = TOOLTYPE_FILETRANSFER;
 
 /*
  * Main program. Parse arguments etc.

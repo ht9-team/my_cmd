@@ -142,7 +142,7 @@ static void checkPackage(App& app,const wchar_t* exe) {
     HANDLE gate=CreateEventW(nullptr,TRUE,FALSE,name.c_str());
     if (!gate) throw std::runtime_error("Could not create probe completion event");
     app.launch(exe,L"\""+std::wstring(testExe)+L"\" --probe "+name);
-    app.wait([&]{return app.caption().find(L"PROBE_READY")!=std::wstring::npos;},"Packaged GUI with settings.toml");
+    app.wait([&]{return app.caption().find(L"PROBE_READY")!=std::wstring::npos;},"Standalone GUI without settings.toml");
     app.type(L"中文输入");
     app.wait([&]{return app.caption().find(L"中文回显成功")!=std::wstring::npos;},"UTF-16 to ConPTY and back");
     app.wait([&]{
@@ -181,7 +181,14 @@ static void preview(App& app,const wchar_t* exe) {
     app.type(L"prompt $G$S & cls & cd portable & dir /b & title Build output");
     app.wait([&]{return app.caption().find(L"Build output")!=std::wstring::npos;},"Build output preview");
     app.send(WM_COMMAND,Right);
-    app.type(L"prompt $G$S & cls & plink -V & title SSH tools");
+    app.type(L"prompt $G$S & cls");
+    app.type(L"plink -V");
+    app.wait([&] {
+        app.send(WM_COMMAND,SelectScreen);
+        app.send(WM_COMMAND,Copy);
+        return checkClipboard(app.window,L"plink: Release 0.85");
+    },"Built-in Plink via CMD alias");
+    app.type(L"title SSH tools");
     app.wait([&]{return app.caption().find(L"SSH tools")!=std::wstring::npos;},"SSH tools preview");
     Sleep(200);
     int split=capture(app.window,"terminal.bmp");

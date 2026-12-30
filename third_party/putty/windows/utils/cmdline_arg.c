@@ -81,7 +81,11 @@ CmdlineArgList *cmdline_arg_list_from_GetCommandLineW(void)
     CmdlineArgListWin *list = snew(CmdlineArgListWin);
     CmdlineArgList *listp = &list->listp;
 
-    list->cmdline = GetCommandLineW();
+    /* The GUI entry point passes the command line starting at the tool
+     * selector. Treat that selector as argv[0], preserving the raw tail,
+     * Unicode paths and argument wiping semantics. */
+    extern wchar_t *mycmd_tool_command;
+    list->cmdline = mycmd_tool_command;
 
     int argc;
     split_into_argv_w(list->cmdline, true,

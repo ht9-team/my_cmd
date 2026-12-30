@@ -35,10 +35,10 @@ set(GENERATED_LICENCE_H ${GENERATED_SOURCES_DIR}/licence.h)
 set(INTERMEDIATE_LICENCE_H ${GENERATED_LICENCE_H}.tmp)
 add_custom_command(OUTPUT ${INTERMEDIATE_LICENCE_H}
   COMMAND ${CMAKE_COMMAND}
-    -DLICENCE_FILE=${CMAKE_SOURCE_DIR}/LICENCE
+    -DLICENCE_FILE=${PROJECT_SOURCE_DIR}/LICENCE
     -DOUTPUT_FILE=${INTERMEDIATE_LICENCE_H}
-    -P ${CMAKE_SOURCE_DIR}/cmake/licence.cmake
-  DEPENDS ${CMAKE_SOURCE_DIR}/cmake/licence.cmake ${CMAKE_SOURCE_DIR}/LICENCE)
+    -P ${PROJECT_SOURCE_DIR}/cmake/licence.cmake
+  DEPENDS ${PROJECT_SOURCE_DIR}/cmake/licence.cmake ${PROJECT_SOURCE_DIR}/LICENCE)
 add_custom_target(generated_licence_h
   BYPRODUCTS ${GENERATED_LICENCE_H}
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -54,9 +54,9 @@ add_custom_target(check_git_commit
     -DGIT_EXECUTABLE=${GIT_EXECUTABLE}
     -DOUTPUT_FILE=${INTERMEDIATE_COMMIT_C}
     -DOUTPUT_TYPE=header
-    -P ${CMAKE_SOURCE_DIR}/cmake/gitcommit.cmake
-  DEPENDS ${CMAKE_SOURCE_DIR}/cmake/gitcommit.cmake
-  WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    -P ${PROJECT_SOURCE_DIR}/cmake/gitcommit.cmake
+  DEPENDS ${PROJECT_SOURCE_DIR}/cmake/gitcommit.cmake
+  WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
   COMMENT "Checking current git commit")
 add_custom_target(cmake_commit_c
   BYPRODUCTS ${GENERATED_COMMIT_C}
@@ -90,7 +90,7 @@ endif()
 
 function(be_list TARGET NAME)
   cmake_parse_arguments(OPT "SSH;SERIAL;OTHERBACKENDS" "" "" "${ARGN}")
-  add_library(${TARGET}-be-list OBJECT ${CMAKE_SOURCE_DIR}/be_list.c)
+  add_library(${TARGET}-be-list OBJECT ${PROJECT_SOURCE_DIR}/be_list.c)
   foreach(setting SSH SERIAL OTHERBACKENDS)
     if(OPT_${setting})
       target_compile_definitions(${TARGET}-be-list PRIVATE ${setting}=1)
@@ -152,7 +152,7 @@ function(map_pathname src dst)
     endif()
   endif()
 endfunction()
-map_pathname(${CMAKE_SOURCE_DIR} /putty)
+map_pathname(${PROJECT_SOURCE_DIR} /putty)
 map_pathname(${CMAKE_BINARY_DIR} /build)
 
 if(PUTTY_DEBUG)

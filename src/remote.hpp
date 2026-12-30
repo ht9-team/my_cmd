@@ -9,9 +9,9 @@ struct Remote {
     int port=22;
     bool sftp=false;
     void validate() const;
-    std::wstring command(const std::filesystem::path& tools) const;
+    std::wstring command() const;
     std::wstring label() const;
 };
 Remote parseRemote(std::wstring_view target,bool sftp,const std::vector<Remote>& profiles);
 std::filesystem::path appDirectory();
-void exposeBundledTools();
+std::filesystem::path appExecutable();

@@ -4,27 +4,15 @@
 #include <cwctype>
 #include <stdexcept>
 
-std::filesystem::path appDirectory() {
+std::filesystem::path appExecutable() {
     std::wstring file(32768,L'\0');
     DWORD n=GetModuleFileNameW(nullptr,file.data(),DWORD(file.size()));
     if (!n || n>=file.size()) throw std::runtime_error("Cannot determine application directory");
     file.resize(n);
-    return std::filesystem::path(file).parent_path();
+    return std::filesystem::path(file);
 }
-void exposeBundledTools() {
-    auto tools=appDirectory()/L"tools";
-    if (!std::filesystem::is_directory(tools)) return;
-    auto path=tools.wstring();
-    std::wstring previous(GetEnvironmentVariableW(L"PATH",nullptr,0),L'\0');
-    if (!previous.empty()) {
-        DWORD n=GetEnvironmentVariableW(L"PATH",previous.data(),DWORD(previous.size()));
-        previous.resize(n);
-        path+=L";"+previous;
-    }
-    // Only this process and its descendants see the bundled tool directory.
-    SetEnvironmentVariableW(L"PATH",path.c_str());
-    SetEnvironmentVariableW(L"MY_CMD_TOOLS",tools.c_str());
-    SetEnvironmentVariableW(L"MY_CMD_SESSION",L"1");
+std::filesystem::path appDirectory() {
+    return appExecutable().parent_path();
 }
 void Remote::validate() const {
     auto bad=[](const std::wstring& arg) {
@@ -44,11 +32,9 @@ void Remote::validate() const {
         hostKey.find_first_not_of(L"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=",7)!=hostKey.npos))
         throw std::runtime_error("主机指纹应为 SHA256 格式。");
 }
-std::wstring Remote::command(const std::filesystem::path& tools) const {
+std::wstring Remote::command() const {
     validate();
-    auto exe=tools/(sftp?L"psftp.exe":L"plink.exe");
-    std::wstring cmd=L"\""+exe.wstring()+L"\"";
-    if (!sftp) cmd+=L" -ssh -t";
+    std::wstring cmd=sftp ? L"--psftp" : L"--plink -ssh -t";
     cmd+=L" -P "+std::to_wstring(port);
     if (!user.empty()) cmd+=L" -l \""+user+L"\"";
     if (!identity.empty()) cmd+=L" -i \""+identity+L"\"";

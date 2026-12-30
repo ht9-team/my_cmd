@@ -2435,7 +2435,7 @@ void cmdline_arg_list_free(CmdlineArgList *list);
  * forwarding (even if it wasn't a hideously bad idea, they don't have
  * the select/poll infrastructure to make them work).
  */
-extern const unsigned cmdline_tooltype;
+extern unsigned cmdline_tooltype; /* Selected once by the My Cmd front end. */
 
 /* Bit flags for the above */
 #define TOOLTYPE_LIST(X)                        \

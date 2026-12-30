@@ -1,4 +1,4 @@
-# Loaded from the directory containing my_cmd.exe. Restart to apply.
+# Loaded from the directory containing my_cmd.exe. Use Ctrl+Shift+R to reload.
 # Leave shell empty for the system cmd.exe. Examples: 'pwsh.exe', 'wsl.exe -d Ubuntu'
 shell = ''
 font = 'Cascadia Mono'

@@ -3,18 +3,19 @@ $vswhere = Join-Path "${env:ProgramFiles(x86)}" 'Microsoft Visual Studio\Install
 $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -Last 1
 if (!$dumpbin) { throw 'Missing dumpbin' }
-foreach ($name in 'my_cmd.exe','tools\plink.exe','tools\psftp.exe','tools\pscp.exe') {
-    $exe = (Resolve-Path (Join-Path portable $name)).Path
-    $report = & $dumpbin.FullName /DEPENDENTS $exe
-    if ($LASTEXITCODE) { throw "Cannot inspect $exe" }
-    $imports = $report | Where-Object { $_ -match '\.dll\s*$' } | ForEach-Object { $_.Trim() }
-    Write-Host "$name imports $($imports -join ', ')"
-    if (!$imports -or $imports -match '^(MSVCP\d+|VCRUNTIME|UCRTBASE|api-ms-win-crt-|libcrypto|libssl|libssh|toml)') {
-        throw "Unexpected dynamic dependency in $name"
-    }
-    if ($name -ne 'my_cmd.exe') {
-        $version = & $exe -V
-        if ($LASTEXITCODE -or !($version -match 'Release 0\.85')) { throw "Unexpected $name version $version" }
-        Write-Host $version[0]
-    }
+$files = @(Get-ChildItem -Force portable)
+if ($files.Count -ne 1 -or $files[0].Name -ne 'my_cmd.exe') {
+    throw 'The portable archive must contain only my_cmd.exe'
 }
+$exe = $files[0].FullName
+$report = & $dumpbin.FullName /DEPENDENTS $exe
+if ($LASTEXITCODE) { throw "Cannot inspect $exe" }
+$imports = $report | Where-Object { $_ -match '\.dll\s*$' } | ForEach-Object { $_.Trim() }
+Write-Host "my_cmd.exe imports $($imports -join ', ')"
+$allowed = 'ADVAPI32.dll','COMDLG32.dll','D2D1.dll','DWRITE.dll','DWMAPI.dll','GDI32.dll',
+           'IMM32.dll','KERNEL32.dll','OLE32.dll','SHELL32.dll','USER32.dll','WS2_32.dll'
+if (!$imports -or ($imports | Where-Object { $_ -notin $allowed })) {
+    throw 'Unexpected dynamic dependency in my_cmd.exe'
+}
+Write-Host "Single executable $($files[0].Length) bytes"
+Get-FileHash -Algorithm SHA256 $exe | Format-List

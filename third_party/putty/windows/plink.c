@@ -13,15 +13,6 @@
 #include "tree234.h"
 #include "security-api.h"
 
-void cmdline_error(const char *fmt, ...)
-{
-    va_list ap;
-    va_start(ap, fmt);
-    console_print_error_msg_fmt_v("plink", fmt, ap);
-    va_end(ap);
-    exit(1);
-}
-
 static HANDLE inhandle, outhandle, errhandle;
 static struct handle *stdin_handle, *stdout_handle, *stderr_handle;
 static handle_sink stdout_hs, stderr_hs;
@@ -32,6 +23,37 @@ static DWORD orig_console_mode;
 static Backend *backend;
 static LogContext *logctx;
 static Conf *conf;
+
+/* My Cmd: use the real console dimensions for the SSH PTY and its resize
+ * notifications. All backend calls stay on PuTTY's event-loop thread. */
+static bool mycmd_console;
+static int mycmd_cols, mycmd_rows;
+static void mycmd_console_size(void *ctx, unsigned long now)
+{
+    CONSOLE_SCREEN_BUFFER_INFO info;
+    if (GetConsoleScreenBufferInfo(outhandle, &info)) {
+        int width = info.srWindow.Right - info.srWindow.Left + 1;
+        int height = info.srWindow.Bottom - info.srWindow.Top + 1;
+        if (width != mycmd_cols || height != mycmd_rows) {
+            mycmd_cols = width;
+            mycmd_rows = height;
+            if (backend)
+                backend_size(backend, width, height);
+            else {
+                conf_set_int(conf, CONF_width, width);
+                conf_set_int(conf, CONF_height, height);
+            }
+        }
+    }
+    /* The PuTTY timer registry requires a non-null, stable context key. */
+    if (backend && backend_connected(backend))
+        schedule_timer(TICKSPERSEC/5, mycmd_console_size, &mycmd_cols);
+}
+static void mycmd_input_mode(void)
+{
+    /* ENABLE_VIRTUAL_TERMINAL_INPUT, without local line editing or Ctrl+C handling. */
+    SetConsoleMode(inhandle, 0x0200);
+}
 
 static void plink_echoedit_update(Seat *seat, bool echo, bool edit)
 {
@@ -47,6 +69,10 @@ static void plink_echoedit_update(Seat *seat, bool echo, bool edit)
         mode = mode | ENABLE_LINE_INPUT;
     else
         mode = mode & ~ENABLE_LINE_INPUT;
+    if (mycmd_console && !echo && !edit && backend && backend_sendok(backend)) {
+        mycmd_input_mode();
+        return;
+    }
     SetConsoleMode(inhandle, mode);
 }
 
@@ -253,21 +279,16 @@ void stdouterr_sent(struct handle *h, size_t new_backlog, int err, bool close)
     }
 }
 
-const bool share_can_be_downstream = true;
-const bool share_can_be_upstream = true;
-
-const unsigned cmdline_tooltype =
-    TOOLTYPE_HOST_ARG |
-    TOOLTYPE_HOST_ARG_CAN_BE_SESSION |
-    TOOLTYPE_HOST_ARG_PROTOCOL_PREFIX |
-    TOOLTYPE_HOST_ARG_FROM_LAUNCHABLE_LOAD;
-
 static bool sending;
 
 static bool plink_mainloop_pre(void *vctx, const HANDLE **extra_handles,
                                size_t *n_extra_handles)
 {
     if (!sending && backend_sendok(backend)) {
+        if (mycmd_console) {
+            mycmd_input_mode();
+            mycmd_console_size(NULL, 0);
+        }
         stdin_handle = handle_input_new(inhandle, stdin_gotdata, NULL,
                                         0);
         sending = true;
@@ -288,7 +309,7 @@ static bool plink_mainloop_post(void *vctx, size_t extra_handle_index)
     return true;
 }
 
-int main(int argc, char **argv)
+int mycmd_plink(void)
 {
     int exitcode;
     bool errors;
@@ -533,6 +554,16 @@ int main(int argc, char **argv)
         bool nodelay = conf_get_bool(conf, CONF_tcp_nodelay) &&
             (GetFileType(GetStdHandle(STD_INPUT_HANDLE)) == FILE_TYPE_CHAR);
 
+        DWORD output_mode;
+        if (getenv("MY_CMD_SESSION") && !conf_get_bool(conf, CONF_nopty) &&
+            conf_get_int(conf, CONF_protocol) == PROT_SSH &&
+            GetConsoleMode(outhandle, &output_mode) && GetConsoleMode(inhandle, &orig_console_mode)) {
+            mycmd_console = true;
+            SetConsoleCP(CP_UTF8);
+            SetConsoleOutputCP(CP_UTF8);
+            SetConsoleMode(outhandle, output_mode | 0x0004); /* ENABLE_VIRTUAL_TERMINAL_PROCESSING */
+            mycmd_console_size(NULL, 0);
+        }
         error = backend_init(vt, plink_seat, &backend, logctx, conf,
                              conf_get_str(conf, CONF_host),
                              conf_get_int(conf, CONF_port),

@@ -91,7 +91,9 @@ static void wrapAndSearch() {
 static void connections(const std::filesystem::path& path) {
     auto host=parseRemote(L"dev@[::1]:2200",false,{});
     CHECK(host.user==L"dev" && host.host==L"::1" && host.port==2200);
-    CHECK(host.command(L"C:\\My Cmd\\tools")==L"\"C:\\My Cmd\\tools\\plink.exe\" -ssh -t -P 2200 -l \"dev\" \"::1\"");
+    CHECK(host.command()==L"--plink -ssh -t -P 2200 -l \"dev\" \"::1\"");
+    host.identity=L"C:\\my keys\\%name% & test.ppk";
+    CHECK(host.command().find(L"-i \"C:\\my keys\\%name% & test.ppk\"")!=std::wstring::npos);
     for (auto target:{L"",L"-pw",L"x:0",L"x:65536",L"name@host -P 21",L"x:22oops",L"host\"x"}) {
         bool rejected=false;
         try { (void)parseRemote(target,false,{}); } catch (const std::exception&) { rejected=true; }
@@ -101,7 +103,7 @@ static void connections(const std::filesystem::path& path) {
     auto config=loadSettings(path);
     CHECK(config.copyOnSelect && config.profiles.size()==1);
     auto file=parseRemote(L"Demo",true,config.profiles);
-    CHECK(file.sftp && file.port==2222 && file.command(L"tools").find(L"psftp.exe")!=std::wstring::npos);
+    CHECK(file.sftp && file.port==2222 && file.command().starts_with(L"--psftp -P 2222 "));
     std::filesystem::remove(path);
 }
 static void input() {

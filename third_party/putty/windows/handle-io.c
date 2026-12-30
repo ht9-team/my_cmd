@@ -141,6 +141,21 @@ static DWORD WINAPI handle_input_threadfunc(void *param)
             memset(povl, 0, sizeof(OVERLAPPED));
             povl->hEvent = oev;
         }
+        DWORD mycmd_mode;
+        if (!povl && readlen>=8 && ctx->h==GetStdHandle(STD_INPUT_HANDLE) &&
+            GetConsoleMode(ctx->h, &mycmd_mode) && (mycmd_mode & 0x0200) &&
+            GetConsoleCP()==CP_UTF8 && getenv("MY_CMD_SESSION")) {
+            WCHAR buf[1024];
+            DWORD count=0;
+            DWORD capacity=readlen/4 < 1023 ? readlen/4 : 1023;
+            readret=ReadConsoleW(ctx->h,buf,capacity,&count,NULL);
+            if (readret && count && buf[count-1]>=0xD800 && buf[count-1]<=0xDBFF) {
+                DWORD next=0;
+                if (ReadConsoleW(ctx->h,buf+count,1,&next,NULL)) count+=next;
+            }
+            ctx->len=readret && count ? WideCharToMultiByte(CP_UTF8,0,buf,count,
+                       (char *)ctx->buffer,readlen,NULL,NULL) : 0;
+        } else
         readret = ReadFile(ctx->h, ctx->buffer,readlen, &ctx->len, povl);
         if (!readret)
             ctx->readerr = GetLastError();

@@ -55,8 +55,6 @@ static void sink(const char *targ, const char *src);
  */
 #define MAX_SCP_BUFSIZE 16384
 
-void ldisc_echoedit_update(Ldisc *ldisc) { }
-void ldisc_check_sendok(Ldisc *ldisc) { }
 
 static size_t pscp_output(Seat *, SeatOutputType type, const void *, size_t);
 static bool pscp_eof(Seat *);
@@ -2248,24 +2246,8 @@ void version(void)
     exit(0);
 }
 
-void cmdline_error(const char *p, ...)
-{
-    va_list ap;
-    fprintf(stderr, "pscp: ");
-    va_start(ap, p);
-    vfprintf(stderr, p, ap);
-    va_end(ap);
-    fprintf(stderr, "\n      try typing \"pscp -h\" for help\n");
-    exit(1);
-}
-
-const bool share_can_be_downstream = true;
-const bool share_can_be_upstream = false;
-
 static stdio_sink stderr_ss;
 static StripCtrlChars *stderr_scc;
-
-const unsigned cmdline_tooltype = TOOLTYPE_FILETRANSFER;
 
 /*
  * Main program. (Called `psftp_main' because it gets called from

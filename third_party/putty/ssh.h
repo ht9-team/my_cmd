@@ -192,7 +192,7 @@ void share_setup_x11_channel(ssh_sharing_connstate *cs, share_channel *chan,
  * sharing, regardless of user configuration (e.g. pscp will never be
  * an upstream) */
 extern const bool share_can_be_downstream;
-extern const bool share_can_be_upstream;
+extern bool share_can_be_upstream; /* Only Plink may act as an upstream. */
 
 struct X11Display;
 struct X11FakeAuth;

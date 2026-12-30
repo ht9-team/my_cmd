@@ -62,6 +62,10 @@ Markdown 使用 MD4C 的 GitHub 方言。独立成段的[本地插图](docs/embe
 
 `imgcat` 使用系统 WIC 读取不超过 32 MiB、总像素数不超过 33,554,432 的图片，输出 ANSI 真彩色上下半块。每个字符单元表示两个色块，最多 160 列、64 行，透明度按黑色底合成。需要可写的控制台。
 
+下图为 Windows 实测的 `imgcat docs\themes.png` 输出。要看清色卡上的文字，可以用 `view docs\themes.png` 打开[原图](docs/themes.png)。
+
+![在 CMD 中用 imgcat 输出 25 套配色的字符缩略图](docs/inline.png)
+
 终端解析器支持 iTerm2 OSC 1337 的单段 `File=inline=1` 子集，接受 PNG、JPEG 和 BMP，整数宽高按字符格限制，不写入磁盘。编码后的序列内容最多 2 MiB，图片最多 4,194,304 像素。部分 Windows ConPTY 版本会过滤此序列，本地 `imgcat` 直接输出 ANSI 颜色，不依赖协议透传。
 
 ## 保存和恢复多个窗口
@@ -188,7 +192,7 @@ CI 验证双进程与分屏恢复、工作目录、注册和取消注册、Markd
 
 Windows Server 2022 编译的同一份 `my_cmd.exe` 还会在 Server 2025 上运行，复测核心、ConPTY、中文剪贴板、预览和工作区。双窗口压力测试会交替创建横向和纵向分屏，核对每轮输出末行、原有 shell 环境变量及退出后的线程、句柄、GDI 对象计数。常规运行在 2022 上持续约 15 秒，在 2025 上持续约 60 秒。在 [Actions](https://github.com/ht9-team/my_cmd/actions/workflows/windows.yml) 选 Run workflow，可将 2025 的测试时长设为 1 至 120 分钟。手动运行只做验证。
 
-**已知限制**　Windows Server 2022 的 CI 镜像上，单独创建并关闭空 ConPTY 后，每次仍有一个句柄留到进程退出。Server 2025 的同一对照测试未观察到增长。2022 的测试会记录原始计数，仅当两批各 12 次空 ConPTY 调用都恰好多出 12 个句柄时，才单列这部分系统开销并发出警告。2025 直接检查原始计数。频繁开关大量标签时，可保存会话、退出窗口并重新打开以释放进程资源。
+**已知限制**　Windows Server 2022 的 CI 镜像上，单独创建并关闭空 ConPTY 后，[每次仍多出一个句柄](https://github.com/ht9-team/my_cmd/actions/runs/52746089097)。Server 2025 的同一对照测试未观察到增长。2022 的测试会记录原始计数，仅当两批各 12 次空 ConPTY 调用都恰好多出 12 个句柄时，才单列这部分系统开销并发出警告。2025 直接检查原始计数。频繁开关大量标签时，可保存会话、退出窗口并重新打开以释放进程资源。
 
 版本标签触发双平台构建及回环测试。通过后发布原版、UPX 版和 SHA-256 清单。Linux x64 附件通过 musl-gcc 静态编译同一份 PuTTY 客户端代码，只提供命令行远程工具。可以执行以下命令。
 

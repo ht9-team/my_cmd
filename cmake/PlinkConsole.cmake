@@ -40,7 +40,8 @@ static void mycmd_console_size(void *ctx, unsigned long now)
 static void mycmd_input_mode(void)
 {
     /* ENABLE_VIRTUAL_TERMINAL_INPUT, without local line editing or Ctrl+C handling. */
-    SetConsoleMode(inhandle, 0x0200);
+    BOOL ok=SetConsoleMode(inhandle, 0x0200);
+    if (getenv("MY_CMD_TEST_EVENTS")) fprintf(stderr,"[VT input %d]\n",ok);
 }
 
 ]=])
@@ -49,6 +50,9 @@ insert_before("    SetConsoleMode(inhandle, mode);" [=[
         mycmd_input_mode();
         return;
     }
+]=])
+insert_before("    noise_ultralight(NOISE_SOURCE_IOLEN, len);" [=[
+    if (getenv("MY_CMD_TEST_EVENTS")) fprintf(stderr,"[Input callback %u]\n",(unsigned)len);
 ]=])
 insert_before("        stdin_handle = handle_input_new" [=[
         if (mycmd_console) {
@@ -84,6 +88,7 @@ insert_before("        readret = ReadFile(ctx->h, ctx->buffer,readlen, &ctx->len
             DWORD count=0;
             DWORD capacity=readlen/4 < 1023 ? readlen/4 : 1023;
             readret=ReadConsoleW(ctx->h,buf,capacity,&count,NULL);
+            if (getenv("MY_CMD_TEST_EVENTS")) fprintf(stderr,"[ReadConsole %d %lu]\n",readret,(unsigned long)count);
             if (readret && count && buf[count-1]>=0xD800 && buf[count-1]<=0xDBFF) {
                 DWORD next=0;
                 if (ReadConsoleW(ctx->h,buf+count,1,&next,NULL)) count+=next;

@@ -2,6 +2,7 @@
 import asyncio
 from pathlib import Path
 import shutil
+import traceback
 import tempfile
 
 import asyncssh
@@ -14,6 +15,14 @@ class LocalServer(asyncssh.SSHServer):
 
 
 async def interactive(process):
+    try:
+        await echo_fixture(process)
+    except BaseException:
+        traceback.print_exc()
+        raise
+
+
+async def echo_fixture(process):
     if process.command or not process.term_type:
         process.exit(1)
         return
@@ -31,6 +40,7 @@ async def interactive(process):
                 process.stdout.write("SIZE-UPDATED\r\n")
             continue
         if not ch:
+            print("Remote EOF",flush=True)
             break
         print(f"Fixture input U+{ord(ch):04x}",flush=True)
         if ch not in "\r\n":

@@ -55,9 +55,10 @@ void Renderer::configure(const Settings& settings, UINT dpi) {
     cell = std::max(1.f,metrics.widthIncludingTrailingWhitespace);
     line = std::ceil(std::max(metrics.height,size*1.32f));
 }
-void Renderer::begin(HWND window,uint32_t background,HDC print) {
+void Renderer::begin(HWND window,uint32_t background,HDC print,const SIZE* extent) {
     RECT rc{};
-    GetClientRect(window,&rc);
+    if (extent) rc={0,0,extent->cx,extent->cy};
+    else GetClientRect(window,&rc);
     auto size=D2D1::SizeU(std::max(1L,rc.right),std::max(1L,rc.bottom));
     if (print) {
         auto props=D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_DEFAULT,
@@ -147,7 +148,7 @@ void Renderer::draw(std::wstring_view text, Rect rect, uint32_t color, IDWriteTe
     target->DrawText(text.data(),UINT32(text.size()),font,rect.bounds(),brush.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);
 }
 void Renderer::paint(const Screen& screen, Rect area, const Settings& settings,
-                     bool focus, const std::optional<Selection>& selection) {
+                     bool focus, const std::optional<Selection>& selection,bool exporting) {
     target->PushAxisAlignedClip(area.bounds(),D2D1_ANTIALIAS_MODE_ALIASED);
     std::wstring run;
     for (int y=0; y<screen.lines(); ++y) {
@@ -179,21 +180,22 @@ void Renderer::paint(const Screen& screen, Rect area, const Settings& settings,
                     ++x;
                 } while (x<endCol && row[x].style==st && simple(row[x]) && selected(x)==highlight);
             }
+            if (exporting && selection && !highlight) continue;
             Rect span{area.x+gutter+cell*start,area.y+gutter+line*y,cell*(x-start),line};
             if (bg != settings.background) fill(span,bg);
-            if (highlight) fill(span,settings.accent,0.32f);
+            if (highlight && !exporting) fill(span,settings.accent,0.32f);
             if (run.find_first_not_of(L' ')!=std::wstring::npos)
                 draw(run,span,fg,st.bold?bold.Get():regular.Get(),st.faint?0.55f:1.f);
             if (st.underline) fill({span.x,span.y+line-2,span.w,1},fg);
             if (st.strike) fill({span.x,span.y+line/2,span.w,1},fg);
         }
     }
-    if (screen.cursorVisible && screen.offset()==0) {
+    if (!exporting && screen.cursorVisible && screen.offset()==0) {
         auto [x,y]=screen.cursor();
         Rect cursor{area.x+gutter+cell*x,area.y+gutter+line*y,focus?2*scale:cell,line};
         fill(cursor,settings.accent,focus?1.f:0.25f);
     }
-    if (screen.offset()) {
+    if (!exporting && screen.offset()) {
         float h = std::max(15.f,area.h*screen.lines()/(screen.historySize()+screen.lines()));
         float progress = 1.f-float(screen.offset())/screen.historySize();
         fill({area.x+area.w-4*scale,area.y+progress*(area.h-h),3*scale,h},settings.accent,0.65f);

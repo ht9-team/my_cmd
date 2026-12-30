@@ -49,3 +49,18 @@ std::string mouseSequence(int button, int x, int y, bool release, bool sgr) {
     if (x>222 || y>222) return {};
     return std::string("\x1b[M") + char(32 + (release?3:button)) + char(33+x) + char(33+y);
 }
+
+std::wstring flattenPaste(const std::wstring& text) {
+    std::wstring out;
+    bool newline=false;
+    for (auto ch:text) {
+        if (ch==L'\r' || ch==L'\n' || ch==0x2028 || ch==0x2029) { newline=true; continue; }
+        if (newline) {
+            if (ch==L' ' || ch==L'\t') continue;
+            if (!out.empty() && out.back()!=L' ' && out.back()!=L'\t') out+=L' ';
+            newline=false;
+        }
+        out+=ch;
+    }
+    return out;
+}

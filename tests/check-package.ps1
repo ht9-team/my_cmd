@@ -13,7 +13,7 @@ if ($LASTEXITCODE) { throw "Cannot inspect $exe" }
 $imports = $report | Where-Object { $_ -match '\.dll\s*$' } | ForEach-Object { $_.Trim() }
 Write-Host "my_cmd.exe imports $($imports -join ', ')"
 $allowed = 'ADVAPI32.dll','COMDLG32.dll','D2D1.dll','DWRITE.dll','DWMAPI.dll','GDI32.dll',
-           'IMM32.dll','KERNEL32.dll','OLE32.dll','SHELL32.dll','USER32.dll','WS2_32.dll'
+           'IMM32.dll','KERNEL32.dll','OLE32.dll','WindowsCodecs.dll','SHELL32.dll','USER32.dll','WS2_32.dll'
 if (!$imports -or ($imports | Where-Object { $_ -notin $allowed })) {
     throw 'Unexpected dynamic dependency in my_cmd.exe'
 }

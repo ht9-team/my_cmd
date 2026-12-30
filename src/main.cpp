@@ -2,8 +2,10 @@
 #include "connect.hpp"
 #include "chrome.hpp"
 #include "gallery.hpp"
+#include "clipboard.hpp"
 #include "dialogs.h"
 #include <shellapi.h>
+#include <objbase.h>
 #include "keys.hpp"
 #include "renderer.hpp"
 #include "session.hpp"
@@ -529,39 +531,35 @@ class Window {
         }
         if (!print) EndPaint(hwnd,&ps);
     }
-    void copy() {
+    void copy(bool line=false) try {
         auto& p=active();
-        if (!p.selection) return;
-        auto text=p.screen.selection(p.selection->start,p.selection->end);
-        if (text.empty()) return;
-        if (!OpenClipboard(hwnd)) return notice(L"Clipboard busy");
-        auto n=(text.size()+1)*sizeof(wchar_t);
-        auto block=GlobalAlloc(GMEM_MOVEABLE,n);
-        bool copied=false;
-        if (auto dest=block?GlobalLock(block):nullptr) {
-            std::memcpy(dest,text.c_str(),n);
-            GlobalUnlock(block);
-            EmptyClipboard();
-            if (SetClipboardData(CF_UNICODETEXT,block)) { block=nullptr; copied=true; }
-        }
-        if (block) GlobalFree(block);
-        CloseClipboard();
-        if (!copied) return notice(L"Copy failed");
+        int y=std::min(p.screen.lines()-1,p.screen.cursor().y+p.screen.offset());
+        auto selection=!line && p.selection ? *p.selection : Selection{{0,y},{p.screen.columns()-1,y}};
+        auto text=p.screen.selection(selection.start,selection.end);
+        if (text.empty()) return notice(L"没有可复制的文字");
+        if (!clipboard::writeText(hwnd,text)) return notice(L"未能复制文字");
         notice(L"Copied    "+std::to_wstring(text.size())+L" characters");
         p.selection.reset();
         redraw();
-    }
-    void paste() {
-        if (!OpenClipboard(hwnd)) return notice(L"Clipboard busy");
-        auto block=GetClipboardData(CF_UNICODETEXT);
-        std::wstring text;
-        if (auto ptr=block?static_cast<const wchar_t*>(GlobalLock(block)):nullptr) {
-            auto count=GlobalSize(block)/sizeof(wchar_t);
-            text.assign(ptr,std::find(ptr,ptr+count,L'\0'));
-            GlobalUnlock(block);
+    } catch (const std::exception& ex) { notice(wide(ex.what())); }
+    void copyImage() try {
+        auto& pane=active();
+        auto size=clipboard::copyImage(hwnd,renderer,pane.screen,settings,pane.selection);
+        notice(L"已复制图片    "+std::to_wstring(size.cx)+L" × "+std::to_wstring(size.cy));
+    } catch (const std::exception& ex) { notice(wide(ex.what())); }
+    void paste(bool image=false,bool singleLine=false) try {
+        if (!active().session) return notice(L"当前会话已结束");
+        auto text=image?std::wstring{}:clipboard::readText(hwnd);
+        if (text.empty() && !singleLine && (image || clipboard::hasImage())) {
+            if (active().remote) return notice(L"图片保存在本机，请通过 SFTP 传输");
+            auto path=clipboard::saveImage(hwnd);
+            auto quoted=L"\""+path.wstring()+L"\"";
+            active().selection.reset();
+            active().send(pasteSequence(utf8(quoted),active().screen.bracketed));
+            return notice(L"已粘贴本地 PNG 路径    "+path.filename().wstring());
         }
-        CloseClipboard();
-        if (text.empty()) return notice(L"No text in clipboard");
+        if (text.empty()) return notice(L"剪贴板中没有文字");
+        if (singleLine) text=flattenPaste(text);
         UINT_PTR destination=active().id;
         if (text.size()>5120 || text.find_first_of(L"\r\n")!=text.npos) {
             auto preview=text.substr(0,300);
@@ -572,10 +570,11 @@ class Window {
                             MB_ICONWARNING|MB_YESNO|MB_DEFBUTTON2)!=IDYES) return;
         }
         if (tabs.empty() || active().id!=destination) return;
+        active().selection.reset();
         active().send(pasteSequence(utf8(text),active().screen.bracketed));
         notice(L"Pasted    "+std::to_wstring(text.size())+L" characters");
         redraw();
-    }
+    } catch (const std::exception& ex) { notice(wide(ex.what())); }
     void action(unsigned id) {
         if (tabs.empty()) return;
         try {
@@ -637,6 +636,10 @@ class Window {
                 redraw();
                 break;
             }
+            case CopyPicture: copyImage(); break;
+            case PasteImage: paste(true); break;
+            case CopyLine: copy(true); break;
+            case PasteLine: paste(false,true); break;
             case Copy: copy(); break;
             case Paste: paste(); break;
             }
@@ -666,8 +669,12 @@ class Window {
         add(SearchBuffer,L"搜索历史…\tCtrl+Shift+F");
         add(ClearHistory,L"清除滚动历史");
         add(SelectScreen,L"选择当前屏幕\tCtrl+Shift+A");
-        add(Copy,L"复制\tCtrl+Shift+C");
-        add(Paste,L"粘贴\tCtrl+Shift+V");
+        add(Copy,L"复制文字\tCtrl+Shift+C");
+        add(CopyLine,L"复制光标所在行");
+        add(Paste,L"粘贴文字或图片\tCtrl+Shift+V");
+        add(PasteLine,L"粘贴为单行\tCtrl+Alt+L");
+        add(CopyPicture,active().selection?L"复制选区为图片\tCtrl+Alt+C":L"复制窗格为图片\tCtrl+Alt+C");
+        add(PasteImage,L"粘贴图片路径\tCtrl+Alt+V");
         AppendMenuW(popup,MF_SEPARATOR,0,nullptr);
         add(ToggleFullscreen,fullscreen?L"退出全屏\tF11":L"全屏\tF11");
         add(ShowThemes,L"配色方案…\tCtrl+Shift+K");
@@ -691,6 +698,16 @@ class Window {
             if (alt && vk==VK_F4) return false;
             if (ctrl && shift && vk=='K') finishGallery(false);
             else galleryKey(vk,shift);
+            return true;
+        }
+        if (ctrl && alt && !shift && !pressed(VK_RMENU)) {
+            if (vk=='C') { action(CopyPicture); return true; }
+            if (vk=='V') { action(PasteImage); return true; }
+            if (vk=='L') { action(PasteLine); return true; }
+        }
+        if (ctrl && !alt && !shift && vk=='V' && settings.ctrlVPaste &&
+            !active().remote && !active().screen.alternate()) {
+            paste();
             return true;
         }
         if (vk==VK_F11 && !alt && !ctrl && !shift) { toggleFullscreen(); return true; }
@@ -1078,6 +1095,9 @@ public:
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR command,int show) {
     try {
         if (auto code=runTool(command)) return *code;
+        if (FAILED(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED)))
+            throw std::runtime_error("Cannot initialize Windows imaging");
+        struct Apartment { ~Apartment() { CoUninitialize(); } } apartment;
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         if (!SetEnvironmentVariableW(L"MY_CMD_EXE",appExecutable().c_str()) ||
             !SetEnvironmentVariableW(L"MY_CMD_SESSION",L"1"))

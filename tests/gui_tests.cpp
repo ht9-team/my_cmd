@@ -4,6 +4,8 @@
 #include <vector>
 #include <filesystem>
 #include <cwchar>
+#include <cstring>
+#include <array>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
@@ -81,6 +83,28 @@ static int probe(const wchar_t* eventName) {
     if (!SetConsoleTitleW(L"中文回显成功")) return 14;
     if (!ReadConsoleW(input,line,127,&n,nullptr) || !std::wstring(line,n).starts_with(L"ABC-42")) return 17;
     SetConsoleTitleW(L"PASTE_OK");
+    for (int i=0;i<2;++i) {
+        wchar_t inputPath[4096]{};
+        if (!ReadConsoleW(input,inputPath,4095,&n,nullptr)) return 18;
+        std::wstring text(inputPath,n);
+        text.resize(text.find_last_not_of(L"\r\n")+1);
+        if (text.size()<3 || text.front()!=L'"' || text.back()!=L'"') return 19;
+        std::filesystem::path file(text.substr(1,text.size()-2));
+        if (!std::filesystem::equivalent(file.parent_path(),std::filesystem::temp_directory_path())) return 20;
+        if (!file.filename().wstring().starts_with(L"MyCmd-") || file.extension()!=L".png") return 21;
+        std::ifstream in(file,std::ios::binary);
+        std::array<unsigned char,24> png{};
+        if (!in.read(reinterpret_cast<char*>(png.data()),png.size())) return 22;
+        if (std::memcmp(png.data(),"\x89PNG\r\n\x1A\n",8)!=0) return 23;
+        auto dimension=[&](int k) {
+            return png[k]*0x1000000u+png[k+1]*0x10000u+png[k+2]*0x100u+png[k+3];
+        };
+        if (i==0 && (dimension(16)<32 || dimension(16)>300 || dimension(20)>150)) return 24;
+        if (i==1 && (dimension(16)!=3 || dimension(20)!=2)) return 25;
+        in.close();
+        std::filesystem::remove(file);
+        SetConsoleTitleW(i?L"DIB_PASTE_OK":L"PNG_PASTE_OK");
+    }
     HANDLE gate=OpenEventW(SYNCHRONIZE,FALSE,eventName);
     if (!gate) return 15;
     auto status=WaitForSingleObject(gate,20000);
@@ -98,6 +122,38 @@ static bool checkClipboard(HWND expectedOwner,const wchar_t* expected=L"回显�
     }
     CloseClipboard();
     return ok;
+}
+static bool copiedPicture(HWND owner,bool cropped) {
+    if (GetClipboardOwner()!=owner || !OpenClipboard(nullptr)) return false;
+    auto png=GetClipboardData(RegisterClipboardFormatW(L"PNG"));
+    auto dib=GetClipboardData(CF_DIB);
+    auto info=dib?static_cast<const BITMAPINFOHEADER*>(GlobalLock(dib)):nullptr;
+    bool ok=info && png && GlobalSize(png)>100 && (cropped?info->biWidth<300:info->biWidth>400);
+    if (ok) {
+        auto pixels=reinterpret_cast<const DWORD*>(info+1);
+        int n=info->biWidth*std::abs(info->biHeight);
+        bool content=false;
+        for (int i=0;i<n;++i) if (pixels[i]!=pixels[0]) { content=true; break; }
+        ok=content;
+    }
+    if (info) GlobalUnlock(dib);
+    CloseClipboard();
+    return ok;
+}
+static void putBitmap(HWND owner) {
+    // A padded, bottom-up 24-bit DIB, as supplied by many Windows applications.
+    auto dib=GlobalAlloc(GMEM_MOVEABLE|GMEM_ZEROINIT,sizeof(BITMAPINFOHEADER)+24);
+    auto header=static_cast<BITMAPINFOHEADER*>(GlobalLock(dib));
+    if (!header) throw std::runtime_error("Cannot allocate bitmap");
+    header->biSize=sizeof(*header);
+    header->biWidth=3; header->biHeight=2; header->biPlanes=1; header->biBitCount=24;
+    header->biSizeImage=24;
+    std::memset(header+1,0x7A,24);
+    GlobalUnlock(dib);
+    if (!OpenClipboard(owner)) throw std::runtime_error("Cannot open test clipboard");
+    bool ok=EmptyClipboard() && SetClipboardData(CF_DIB,dib);
+    CloseClipboard();
+    if (!ok) throw std::runtime_error("Cannot set test bitmap");
 }
 static int capture(HWND window,const char* name,int px=-1,int py=-1) {
     RECT rc{};
@@ -165,6 +221,21 @@ static void checkPackage(App& app,const wchar_t* exe) {
     app.send(WM_COMMAND,Paste);
     app.type(L"");
     app.wait([&]{return app.caption().find(L"PASTE_OK")!=std::wstring::npos;},"Actual Unicode clipboard paste into ConPTY");
+    app.send(WM_COMMAND,CopyPicture);
+    if (!copiedPicture(app.window,false)) throw std::runtime_error("Pane image missing");
+    app.send(WM_COMMAND,SearchBuffer);
+    SendMessageW(edit,WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"abc-42"));
+    app.send(WM_COMMAND,FindPrevious);
+    app.send(WM_COMMAND,DismissSearch);
+    app.send(WM_COMMAND,CopyPicture);
+    if (!copiedPicture(app.window,true)) throw std::runtime_error("Cropped selection image missing");
+    app.send(WM_COMMAND,Paste);
+    app.type(L"");
+    app.wait([&]{return app.caption().find(L"PNG_PASTE_OK")!=std::wstring::npos;},"Selected text to PNG and auto-pasted filename");
+    putBitmap(app.window);
+    app.send(WM_COMMAND,PasteImage);
+    app.type(L"");
+    app.wait([&]{return app.caption().find(L"DIB_PASTE_OK")!=std::wstring::npos;},"24-bit clipboard bitmap to PNG path");
     SetEvent(gate);
     if (WaitForSingleObject(app.pi.hProcess,8000)!=WAIT_OBJECT_0) throw std::runtime_error("Probe shutdown");
     CloseHandle(gate);

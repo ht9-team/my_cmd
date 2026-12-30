@@ -137,6 +137,8 @@ static void colorSchemes(const std::filesystem::path& path) {
     std::filesystem::remove(path);
 }
 static void input() {
+    CHECK(flattenPaste(L"一行\r\n   二行\n\n三行\r\n")==L"一行 二行 三行");
+    CHECK(flattenPaste(L"\nhello\tworld\r\n")==L"hello\tworld");
     CHECK(keySequence(VK_UP,false,false,false,true)=="\x1bOA");
     CHECK(keySequence(VK_LEFT,false,true,false,false)=="\x1b[1;5D");
     CHECK(keySequence('C',false,true,false,false)=="\x03");

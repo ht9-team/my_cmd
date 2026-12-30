@@ -22,8 +22,9 @@ struct App {
         CloseHandle(pi.hProcess);
         CloseHandle(pi.hThread);
     }
-    template<class Condition> void wait(Condition ready,const char* description,bool quiet=false) {
-        for (int i=0;i<160;++i) {
+    template<class Condition> void wait(Condition ready,const char* description,bool quiet=false,DWORD timeout=8000) {
+        auto deadline=GetTickCount64()+timeout;
+        while (GetTickCount64()<deadline) {
             if (ready()) {
                 if (!quiet) std::cout<<description<<" OK"<<std::endl;
                 return;
@@ -607,8 +608,18 @@ static void checkWorkspace(const wchar_t* exe) {
         WaitForSingleObject(fallback.pi.hProcess,5000);
     }
     {
+        // The GUI can be visible while PowerShell is still loading its line
+        // editor. Send input only after the shell has painted its own prompt.
+        auto prompt=[](App& shell) {
+            shell.wait([&]{
+                shell.send(WM_COMMAND,SelectScreen);
+                shell.send(WM_COMMAND,Copy);
+                return checkClipboard(shell.window,L"PS ") && checkClipboard(shell.window,L">");
+            },"PowerShell prompt ready",false,30000);
+        };
         App ps;
         ps.launch(exe,L"powershell.exe -NoLogo -NoProfile");
+        prompt(ps);
         ps.type(L"Set-Location -LiteralPath '"+two.wstring()+L"'; $host.UI.RawUI.WindowTitle='PS_READY'");
         ps.wait([&]{return ps.caption().find(L"PS_READY")!=std::wstring::npos;},"PowerShell location changed");
         ps.wait([&]{
@@ -625,6 +636,7 @@ static void checkWorkspace(const wchar_t* exe) {
         if (WaitForSingleObject(ps.pi.hProcess,5000)!=WAIT_OBJECT_0) throw std::runtime_error("PowerShell close");
         App resumed;
         resumed.launch(exe,L"");
+        prompt(resumed);
         resumed.type(L"Set-Content -Path ps-restored.txt -Value 'ok'");
         resumed.wait([&]{return fs::exists(two/L"ps-restored.txt");},"PowerShell restored in correct directory");
         resumed.send(WM_COMMAND,CloseTab);

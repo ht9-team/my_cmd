@@ -92,7 +92,7 @@ async def check(root):
             if (tool + ": Release 0.85").encode() not in output:
                 raise RuntimeError("Unexpected embedded client version")
         notices = (await run(exe, "--licenses")).replace(b"\r", b"")
-        for path in (["putty/LICENCE", "tomlplusplus/LICENSE"] if sys.platform == "win32" else ["putty/LICENCE"]):
+        for path in (["putty/LICENCE", "tomlplusplus/LICENSE", "md4c/LICENSE.md"] if sys.platform == "win32" else ["putty/LICENCE"]):
             if (Path("third_party")/path).read_bytes().replace(b"\r", b"") not in notices:
                 raise RuntimeError("Missing upstream license " + path)
         print("Embedded licenses OK", flush=True)

@@ -1,5 +1,6 @@
 #include "screen.hpp"
 #include "keys.hpp"
+#include "document.hpp"
 #include "settings.hpp"
 #include "resources.hpp"
 #include <windows.h>
@@ -137,6 +138,26 @@ static void colorSchemes(const std::filesystem::path& path) {
     CHECK(loadSettings(path).ansi==themes[2].ansi);
     std::filesystem::remove(path);
 }
+static void documents(const std::filesystem::path& path) {
+    std::ofstream(path,std::ios::binary)<<"\xef\xbb\xbf# 中文标题\n\n**Hello** ~~gone~~\n\n- [x] done\n\n"
+        "| Name | Value |\n| --- | --- |\n| x | 42 |\n\n~~~cpp\nint main();\n~~~\n";
+    auto d=Document::read(path,true);
+    CHECK(d.markdown && d.blocks.size()==6);
+    CHECK(d.blocks[0].kind==Block::heading && d.blocks[0].cells[0].text==L"中文标题");
+    CHECK(d.blocks[1].cells[0].spans.size()==2 && d.blocks[2].marker==L"☑");
+    CHECK(d.blocks[3].header && d.blocks[4].cells[1].text==L"42");
+    CHECK(d.blocks[5].kind==Block::code && d.blocks[5].cells[0].text==L"int main();");
+    d.format(false);
+    CHECK(d.blocks[0].cells[0].text==L"# 中文标题");
+    std::ofstream(path,std::ios::binary).write("\xff\xfe\x41\x00\x2d\x4e",6);
+    auto plain=Document::read(path,false);
+    CHECK(plain.source==L"A中");
+    std::ofstream(path,std::ios::binary).write("MZ\0\1",4);
+    bool rejected=false;
+    try { (void)Document::read(path,false); } catch (...) { rejected=true; }
+    CHECK(rejected);
+    std::filesystem::remove(path);
+}
 static void input() {
     CHECK(flattenPaste(L"一行\r\n   二行\n\n三行\r\n")==L"一行 二行 三行");
     CHECK(flattenPaste(L"\nhello\tworld\r\n")==L"hello\tworld");
@@ -169,6 +190,7 @@ int wmain(int argc,wchar_t** argv) {
         CHECK(rejected);
         connections(path);
         colorSchemes(path);
+        documents(path);
         parser();
         history();
         wrapAndSearch();

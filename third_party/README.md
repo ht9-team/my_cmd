@@ -4,6 +4,7 @@
 
 | 组件 | 上游源码包与版本 | 归档 SHA-256 | 许可 |
 | --- | --- | --- | --- |
+| MD4C | [0.5.2](https://codeload.github.com/mity/md4c/tar.gz/refs/tags/release-0.5.2) | `55d0111d48fb11883aaee91465e642b8b640775a4d6993c2d0e7a8092758ef21` | [MIT](md4c/LICENSE.md) |
 | toml++ | [v3.4.0](https://codeload.github.com/marzer/tomlplusplus/tar.gz/refs/tags/v3.4.0) | `8517f65938a4faae9ccf8ebb36631a38c1cadfb5efa85d9a72e15b9e97d25155` | [MIT](tomlplusplus/LICENSE) |
 | PuTTY | [0.85](https://the.earth.li/~sgtatham/putty/0.85/putty-0.85.tar.gz) | `13fd4db2936d03b73812a7bcc2a658e4dd29cc776a56c3670a7fc6f1a0ee8af8` | [MIT](putty/LICENCE) |
 
@@ -18,3 +19,7 @@ Windows 源码的导入基线为 [f990919](https://github.com/ht9-team/my_cmd/co
 - 登录、主机密钥验证和协议实现沿用上游。请保留两个许可证资源及入口 `--licenses`。
 
 Linux 命令行附件从同一份 PuTTY 0.85 归档补入 unix、charset 及配套的 CMake 文件。Unix 入口共用客户端分派和协议实现，不依赖 GTK 或动态 GSSAPI。UPX 是打包工具，CI 核验工具归档后用于生成可选压缩版，未作为产品依赖纳入仓库。
+
+## Markdown 解析
+
+从官方 MD4C 归档原样提取 md4c.c、md4c.h 和 LICENSE.md。使用 UTF-16 模式编译为静态库，按 GitHub 方言解析事件。排版和绘制由 C++ 与 DirectWrite 完成。未嵌入网页、脚本引擎或 HTML 渲染器。

@@ -48,6 +48,8 @@ int installAliases() {
         std::wstring target=L"start \"\" /b /wait \"%MY_CMD_EXE%\" --"+alias+L" $*";
         if (!AddConsoleAliasW(alias.data(),target.data(),shell.data())) return 1;
     }
+    std::wstring alias=L"view",shell=L"cmd.exe",target=L"start \"\" \"%MY_CMD_EXE%\" --view $*";
+    if (!AddConsoleAliasW(alias.data(),target.data(),shell.data())) return 1;
     return 0;
 }
 }
@@ -75,7 +77,7 @@ std::optional<int> runTool(wchar_t* command) {
     attachConsole();
     if (arg==L"--init-cmd") return installAliases();
     if (arg==L"--licenses") {
-        for (int id : {IDR_PUTTY_LICENSE,IDR_TOML_LICENSE}) {
+        for (int id : {IDR_PUTTY_LICENSE,IDR_TOML_LICENSE,IDR_MD4C_LICENSE}) {
             auto s=resource(id);
             std::fwrite(s.data(),1,s.size(),stdout);
             std::putchar('\n');

@@ -84,7 +84,15 @@ static int probe(const wchar_t* eventName) {
     if (!SetConsoleTitleW(L"PROBE_READY")) return 11;
     wchar_t line[128]{};
     DWORD n=0;
-    if (!ReadConsoleW(input,line,127,&n,nullptr) || !std::wstring(line,n).starts_with(L"中文输入")) return 12;
+    if (!ReadConsoleW(input,line,127,&n,nullptr)) return 12;
+    std::wstring entered(line,n);
+    entered.resize(entered.find_last_not_of(L"\r\n")+1);
+    if (entered!=L"中文输入🚀") {
+        std::wstring detail=L"PROBE_MISMATCH UTF16";
+        for (auto ch:entered) detail+=L" "+std::to_wstring(unsigned(ch));
+        SetConsoleTitleW(detail.c_str());
+        return 12;
+    }
     constexpr wchar_t response[]=L"\r\n回显成功 ABC-42\r\n";
     if (!WriteConsoleW(output,response,DWORD(std::size(response)-1),&n,nullptr)) return 13;
     if (!SetConsoleTitleW(L"中文回显成功")) return 14;
@@ -209,8 +217,18 @@ static void checkPackage(App& app,const wchar_t* exe) {
     if (!gate) throw std::runtime_error("Could not create probe completion event");
     app.launch(exe,L"\""+std::wstring(testExe)+L"\" --probe "+name);
     app.wait([&]{return app.caption().find(L"PROBE_READY")!=std::wstring::npos;},"Standalone GUI without settings.toml");
-    app.type(L"中文输入");
-    app.wait([&]{return app.caption().find(L"中文回显成功")!=std::wstring::npos;},"UTF-16 to ConPTY and back");
+    // Synthetic committed input checks the Win32 message boundary, not a
+    // particular desktop IME's candidate UI.
+    app.send(WM_IME_STARTCOMPOSITION,0);
+    app.send(WM_IME_CHAR,L'中');
+    app.send(WM_IME_CHAR,L'文');
+    app.send(WM_IME_ENDCOMPOSITION,0);
+    app.send(WM_CHAR,L'输');
+    app.send(WM_CHAR,L'入');
+    if (!SendMessageW(app.window,WM_UNICHAR,UNICODE_NOCHAR,0)) throw std::runtime_error("WM_UNICHAR probe");
+    app.send(WM_UNICHAR,0x1f680);
+    app.type(L"");
+    app.wait([&]{return app.caption().find(L"中文回显成功")!=std::wstring::npos;},"IME, UTF-16 and WM_UNICHAR through ConPTY exactly once");
     app.wait([&]{
         app.send(WM_COMMAND,SelectScreen);
         app.send(WM_COMMAND,Copy);
@@ -324,6 +342,10 @@ static void preview(App& app,const wchar_t* exe) {
     };
     auto preferences=dialog(Preferences,IDC_HISTORY);
     capture(preferences,"preferences.bmp");
+    if (SendDlgItemMessageW(preferences,IDC_CURSOR_SHAPE,CB_SETCURSEL,2,0)!=2)
+        throw std::runtime_error("Cannot select underline cursor");
+    SendDlgItemMessageW(preferences,IDC_CURSOR_BLINK,BM_SETCHECK,BST_CHECKED,0);
+    SendDlgItemMessageW(preferences,IDC_COLOR_EMOJI,BM_SETCHECK,BST_UNCHECKED,0);
     SendDlgItemMessageW(preferences,IDC_HISTORY,WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"6543"));
     constexpr int chosenLetter='P'-'A'+1;
     if (SendDlgItemMessageW(preferences,IDC_LETTER,CB_SETCURSEL,chosenLetter,0)!=chosenLetter)
@@ -349,6 +371,11 @@ static void preview(App& app,const wchar_t* exe) {
     std::cout<<"Reopened history="<<_wtoi(history)<<" palette="<<letter<<std::endl;
     if (std::wstring(history)!=L"6543") throw std::runtime_error("History length not remembered");
     if (letter!=chosenLetter) throw std::runtime_error("Palette shortcut not remembered");
+    if (SendDlgItemMessageW(reopened,IDC_CURSOR_SHAPE,CB_GETCURSEL,0,0)!=2 ||
+        SendDlgItemMessageW(reopened,IDC_CURSOR_BLINK,BM_GETCHECK,0,0)!=BST_CHECKED ||
+        SendDlgItemMessageW(reopened,IDC_COLOR_EMOJI,BM_GETCHECK,0,0)!=BST_UNCHECKED)
+        throw std::runtime_error("Cursor and color emoji settings not remembered");
+    std::cout<<"Reopened cursor shape, blink and color emoji OK\n";
     PostMessageW(reopened,WM_COMMAND,IDCANCEL,0);
     app.wait([&]{return !IsWindow(reopened);},"Persisted shortcut swap and history length");
     app.send(WM_COMMAND,ShowThemes);
@@ -882,6 +909,10 @@ static void stress(const wchar_t* exe) {
     auto peak=threadsOf(app.pi.dwProcessId);
     if (!base || peak<base+16) throw std::runtime_error("Expected active session workers");
     auto elapsed=GetTickCount64()-start;
+    app.wait([&]{
+        app.send(WM_COMMAND,CopyHistory);
+        return checkClipboard(app.window,L"live-output-1\r\n") && checkClipboard(app.window,L"live-output-2500");
+    },"Copied the beginning and end of 2500 lines from a live shell");
     for (int i=0;i<12;++i) app.send(WM_COMMAND,CloseTab);
     app.wait([&]{return threadsOf(app.pi.dwProcessId)<=base+8;},"Tab workers released");
     std::cout<<"GUI stress: threads_1="<<base<<" threads_13="<<peak<<" threads_after="<<threadsOf(app.pi.dwProcessId)

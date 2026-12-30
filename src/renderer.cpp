@@ -18,10 +18,10 @@ Renderer::Renderer() {
     check(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,__uuidof(IDWriteFactory),
                               reinterpret_cast<IUnknown**>(fonts.GetAddressOf())));
 }
-Renderer::Ptr<IDWriteTextFormat> Renderer::format(const wchar_t* name, float size, bool strong) {
+Renderer::Ptr<IDWriteTextFormat> Renderer::format(const wchar_t* name, float size, bool strong,bool slanted) {
     Ptr<IDWriteTextFormat> result;
     check(fonts->CreateTextFormat(name,nullptr,strong ? DWRITE_FONT_WEIGHT_BOLD : DWRITE_FONT_WEIGHT_NORMAL,
-        DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,size,L"",result.GetAddressOf()));
+        slanted?DWRITE_FONT_STYLE_ITALIC:DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,size,L"",result.GetAddressOf()));
     result->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
     result->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
     return result;
@@ -40,6 +40,8 @@ void Renderer::configure(const Settings& settings, UINT dpi) {
     auto name = found ? settings.font.c_str() : L"Consolas";
     regular = format(name,size,false);
     bold = format(name,size,true);
+    italic = format(name,size,false,true);
+    boldItalic = format(name,size,true,true);
     label = format(L"Segoe UI",13*scale,false);
     heading = format(L"Segoe UI",19*scale,true);
     mini = format(L"Consolas",13*scale,false);
@@ -48,12 +50,18 @@ void Renderer::configure(const Settings& settings, UINT dpi) {
     DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER,0,0};
     if (SUCCEEDED(fonts->CreateEllipsisTrimmingSign(label.Get(),ellipsis.GetAddressOf())))
         label->SetTrimming(&trim,ellipsis.Get());
-    Ptr<IDWriteTextLayout> layout;
-    check(fonts->CreateTextLayout(L"0",1,regular.Get(),200,200,layout.GetAddressOf()));
-    DWRITE_TEXT_METRICS metrics{};
-    check(layout->GetMetrics(&metrics));
-    cell = std::max(1.f,metrics.widthIncludingTrailingWhitespace);
-    line = std::ceil(std::max(metrics.height,size*1.32f));
+    auto measure=[&](const wchar_t* sample) {
+        Ptr<IDWriteTextLayout> layout;
+        check(fonts->CreateTextLayout(sample,1,regular.Get(),200,200,layout.GetAddressOf()));
+        DWRITE_TEXT_METRICS metrics{};
+        check(layout->GetMetrics(&metrics));
+        return metrics;
+    };
+    auto digit=measure(L"0");
+    float narrow=measure(L"i").width,wide=measure(L"W").width;
+    fixedPitch=std::abs(narrow-wide)<0.01f && std::abs(digit.width-wide)<0.01f;
+    cell=std::max({1.f,digit.width,wide});
+    line=std::ceil(std::max(digit.height,size*1.32f));
 }
 void Renderer::begin(HWND window,uint32_t background,HDC print,const SIZE* extent) {
     RECT rc{};
@@ -144,13 +152,59 @@ void Renderer::fill(Rect rect, uint32_t color, float alpha) {
     brush->SetColor(D2D1::ColorF(color,alpha));
     target->FillRectangle(rect.bounds(),brush.Get());
 }
-void Renderer::draw(std::wstring_view text, Rect rect, uint32_t color, IDWriteTextFormat* font, float opacity) {
+void Renderer::draw(std::wstring_view text, Rect rect, uint32_t color, IDWriteTextFormat* font, float opacity,bool colorFont) {
     if (text.empty() || rect.w<=0) return;
     brush->SetColor(D2D1::ColorF(color,opacity));
-    target->DrawText(text.data(),UINT32(text.size()),font,rect.bounds(),brush.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);
+    auto options=D2D1_DRAW_TEXT_OPTIONS_CLIP;
+    if (colorFont) options=static_cast<D2D1_DRAW_TEXT_OPTIONS>(options|D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+    target->DrawText(text.data(),UINT32(text.size()),font,rect.bounds(),brush.Get(),options);
+}
+bool Renderer::boxGlyph(std::wstring_view text,Rect rect,uint32_t color,float opacity) {
+    if (text.size()!=1 || text[0]<0x2500 || text[0]>0x253c) return false;
+    constexpr std::wstring_view characters=L"─│┌┐└┘├┤┬┴┼";
+    constexpr int left=1,right=2,up=4,down=8;
+    constexpr int masks[]={left|right,up|down,right|down,left|down,right|up,left|up,
+                           right|up|down,left|up|down,left|right|down,left|right|up,15};
+    auto pos=characters.find(text[0]);
+    if (pos==characters.npos) return false;
+    int mask=masks[pos];
+    float stroke=std::max(1.f,std::round(scale));
+    float x=rect.x+std::floor((rect.w-stroke)/2);
+    float y=rect.y+std::floor((rect.h-stroke)/2);
+    if (mask&(left|right)) {
+        float a=(mask&left)?rect.x:x,b=(mask&right)?rect.x+rect.w:x+stroke;
+        fill({a,y,b-a,stroke},color,opacity);
+    }
+    if (mask&(up|down)) {
+        float a=(mask&up)?rect.y:y,b=(mask&down)?rect.y+rect.h:y+stroke;
+        fill({x,a,stroke,b-a},color,opacity);
+    }
+    return true;
+}
+void Renderer::underline(Rect rect,uint32_t color,unsigned kind) {
+    float stroke=std::max(1.f,std::round(scale));
+    float y=rect.y+rect.h-2*stroke;
+    if (kind<=2) {
+        fill({rect.x,y,rect.w,stroke},color);
+        if (kind==2) fill({rect.x,y-2*stroke,rect.w,stroke},color);
+        return;
+    }
+    float end=rect.x+rect.w;
+    if (kind==3) {
+        brush->SetColor(D2D1::ColorF(color));
+        for (float start=rect.x;start<end;start+=4*stroke) {
+            float mid=std::min(end,start+2*stroke);
+            target->DrawLine({start,y},{mid,y-2*stroke},brush.Get(),stroke);
+            if (mid<end) target->DrawLine({mid,y-2*stroke},{std::min(end,mid+2*stroke),y},brush.Get(),stroke);
+        }
+    } else {
+        float length=kind==4?stroke:3*stroke;
+        for (float x=rect.x;x<end;x+=length+stroke)
+            fill({x,y,std::min(end-x,length),stroke},color);
+    }
 }
 void Renderer::paint(const Screen& screen, Rect area, const Settings& settings,
-                     bool focus, const std::optional<Selection>& selection,bool exporting) {
+                     bool focus, const std::optional<Selection>& selection,bool exporting,bool blinkOff) {
     target->PushAxisAlignedClip(area.bounds(),D2D1_ANTIALIAS_MODE_ALIASED);
     std::wstring run;
     for (int y=0; y<screen.lines(); ++y) {
@@ -168,8 +222,8 @@ void Renderer::paint(const Screen& screen, Rect area, const Settings& settings,
                    (row[i].width == 2 && selection->contains(i+1,y)));
             };
             bool highlight = selected(x);
-            auto simple = [](const Cell& c) {
-                return c.width == 1 && (c.text.empty() || (c.text.size()==1 && c.text[0]<128));
+            auto simple = [this](const Cell& c) {
+                return c.width == 1 && (c.text.empty() || (fixedPitch && c.text.size()==1 && c.text[0]<128));
             };
             int start=x;
             run.clear();
@@ -184,29 +238,40 @@ void Renderer::paint(const Screen& screen, Rect area, const Settings& settings,
             }
             if (exporting && selection && !highlight) continue;
             Rect span{area.x+gutter+cell*start,area.y+gutter+line*y,cell*(x-start),line};
+            Rect pixels{std::round(span.x),std::round(span.y),0,line};
+            pixels.w=std::round(area.x+gutter+cell*x)-pixels.x;
             // A half-block is two solid pixels. Avoid font fallback and seams
             // when rendering ANSI thumbnails at fractional DPI settings.
-            if (run==L"▀" && !highlight && !st.strike && !st.underline && !st.faint) {
-                // Round shared edges from absolute column positions, not widths.
-                span.x=std::round(span.x);
-                span.w=std::round(area.x+gutter+cell*x)-span.x;
-                span.y=std::round(span.y);
-                fill(span,bg);
-                fill({span.x,span.y,span.w,std::ceil(span.h/2)},fg);
+            if (run==L"▀" && !highlight && !st.strike && !st.underline && !st.faint && !st.overline) {
+                fill(pixels,bg);
+                fill({pixels.x,pixels.y,pixels.w,std::ceil(pixels.h/2)},fg);
                 continue;
             }
-            if (bg != settings.background) fill(span,bg);
-            if (highlight && !exporting) fill(span,settings.accent,0.32f);
-            if (run.find_first_not_of(L' ')!=std::wstring::npos)
-                draw(run,span,fg,st.bold?bold.Get():regular.Get(),st.faint?0.55f:1.f);
-            if (st.underline) fill({span.x,span.y+line-2,span.w,1},fg);
-            if (st.strike) fill({span.x,span.y+line/2,span.w,1},fg);
+            if (bg != settings.background) fill(pixels,bg);
+            if (highlight && !exporting) fill(pixels,settings.accent,0.32f);
+            float opacity=st.faint?0.55f:1.f;
+            if (run.find_first_not_of(L' ')!=std::wstring::npos && !boxGlyph(run,pixels,fg,opacity)) {
+                auto font=st.italic?(st.bold?boldItalic.Get():italic.Get()):(st.bold?bold.Get():regular.Get());
+                draw(run,span,fg,font,opacity,settings.colorEmoji && !simple(first));
+            }
+            if (st.underline) underline(pixels,settings.resolve(st.underlineColor,fg),st.underline);
+            if (st.overline) fill({pixels.x,pixels.y,pixels.w,1},fg);
+            if (st.strike) fill({pixels.x,pixels.y+std::floor(line/2),pixels.w,1},fg);
         }
     }
-    if (!exporting && screen.cursorVisible && screen.offset()==0) {
+    if (!exporting && screen.cursorVisible && screen.offset()==0 && !(focus && blinkOff)) {
         auto [x,y]=screen.cursor();
-        Rect cursor{area.x+gutter+cell*x,area.y+gutter+line*y,focus?2*scale:cell,line};
-        fill(cursor,settings.accent,focus?1.f:0.25f);
+        auto& row=screen.row(y);
+        if (x>0 && !row[x].width) --x;
+        float stroke=std::round(2*scale);
+        Rect cursor{std::round(area.x+gutter+cell*x),std::round(area.y+gutter+line*y),
+                    std::round(cell*row[x].width),line};
+        auto code=screen.cursorStyle;
+        auto shape=!code?settings.cursorShape:code<=2?CursorShape::block:
+                   code<=4?CursorShape::underline:CursorShape::bar;
+        if (focus && shape==CursorShape::bar) cursor.w=stroke;
+        if (focus && shape==CursorShape::underline) { cursor.y+=line-stroke; cursor.h=stroke; }
+        fill(cursor,settings.accent,!focus?0.25f:shape==CursorShape::block?0.55f:1.f);
     }
     if (!exporting && screen.offset()) {
         float h = std::max(15.f,area.h*screen.lines()/(screen.historySize()+screen.lines()));

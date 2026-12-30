@@ -45,6 +45,87 @@ static void parser() {
     s.feed("\x1b[?1002l\x1b[?1006l");
     CHECK(!s.mouseMode && !s.mouseSgr);
 }
+static void vtExtensions() {
+    Screen s(32,5,10);
+    s.feed("\x1b[38:2::1:2:3;48:5:196;58:2:9:8:7;3;4:3;53mA"
+           "\x1b[23;24;39;49;55;59mB\x1b[4:2;58;5;10mC\x1b[0mD");
+    const auto& a=s.row(0)[0].style;
+    CHECK(a.italic && a.overline && a.underline==3 && a.underlineColor==0x090807);
+    CHECK(a.fg==0x010203 && a.bg==0xff0000 && !a.bold);
+    CHECK(s.row(0)[1].style==Style{});
+    CHECK(s.row(0)[2].style.underline==2 && s.row(0)[2].style.underlineColor==AnsiBase+10);
+    CHECK(s.row(0)[3].style==Style{});
+    s.feed("\x1b[38:2::1:2;4:5mE\x1b[0m");
+    CHECK(s.row(0)[4].style.underline==5 && s.row(0)[4].style.fg==Default);
+    s.feed("\r\n\x1b(0lq\x1b[3bk\x1b(Bq\r\n\x1b)0\x0ex\x0fx");
+    CHECK(s.selection({0,1},{6,2})==L"┌────┐q\r\n│x");
+    s.feed("\r\n中\x1b[2b");
+    CHECK(s.cursorLine()==L"中中中" && s.cursor().x==6);
+    s.feed("\r\t\x1b[2I");
+    CHECK(s.cursor().x==24);
+    s.feed("\x1b[2Z");
+    CHECK(s.cursor().x==8);
+    s.feed("\x1b[3g\x1b[6G\x1bH\r\t");
+    CHECK(s.cursor().x==5);
+    s.feed("\x1b[g\r\t");
+    CHECK(s.cursor().x==31);
+    s.feed("\x1b[?1004h\x1b[3 q\x1b[?12l");
+    CHECK(s.focusEvents && s.cursorStyle==3 && s.cursorBlink==false);
+    CHECK(s.feed("\x1b[?1004$p\x1b[?2004$p\x1b[?9999$p\x1b[18t")==
+          "\x1b[?1004;1$y\x1b[?2004;2$y\x1b[?9999;0$y\x1b[8;5;32t");
+    s.feed("\x1b[?1004l\x1b[0 q");
+    CHECK(!s.focusEvents && !s.cursorStyle && !s.cursorBlink.has_value());
+    std::cout<<"VT line drawing, tab stops, REP, cursor control and SGR groups OK\n";
+}
+static void clustersAndTranscript(const std::filesystem::path& path) {
+    Screen s(16,4,10);
+    std::wstring text=L"👩🏽‍💻🇨🇳1️⃣❤️中文";
+    for (char c:utf8(text)) s.feed(std::string(1,c));
+    CHECK(s.cursor().x==12 && s.transcript()==text);
+    CHECK(s.row(0)[0].text==L"👩🏽‍💻" && s.row(0)[2].text==L"🇨🇳");
+    CHECK(s.row(0)[4].text==L"1️⃣" && s.row(0)[6].text==L"❤️");
+    for (int col=0;col<12;col+=2)
+        CHECK(s.row(0)[col].width==2 && s.row(0)[col+1].width==0);
+    CHECK(s.selection({1,0},{3,0})==L"👩🏽‍💻🇨🇳");
+    s.resize(5,4);
+    CHECK(s.transcript()==text && s.find(L"🇨🇳1️⃣",true).size()==1);
+    s.resize(24,4);
+    CHECK(s.transcript()==text);
+    Screen edge(4,3,10);
+    edge.feed("abc❤");
+    edge.feed("️Z");
+    CHECK(edge.transcript()==L"abc❤️Z" && edge.row(1)[0].width==2 && edge.cursor().x==3);
+    Screen inserted(10,2,0);
+    inserted.feed("abcd\r\x1b[4h❤");
+    inserted.feed("\xef\xb8\x8f");
+    CHECK(inserted.transcript()==L"❤️abcd" && inserted.cursor().x==2);
+    inserted.feed("\x1b[2;1Htail\x1b[1;10H❤️");
+    CHECK(inserted.row(1)[0].width==2 && inserted.cursorLine()==L"❤️tail");
+    Screen log(100,2,10);
+    log.feed("one\r\n\r\n\x1b[31m中文\x1b[0m\r\nlast\r\n");
+    log.scrollView(10);
+    CHECK(log.historySize()==3 && log.historyCapacity()<100);
+    CHECK(log.transcript()==L"one\r\n\r\n中文\r\nlast");
+    auto bytes=utf8(log.transcript());
+    writeAtomic(path,bytes,false,true);
+    bool refused=false;
+    try { writeAtomic(path,"replacement",false,true); } catch (const std::exception&) { refused=true; }
+    std::ifstream in(path,std::ios::binary);
+    std::string saved(std::istreambuf_iterator<char>(in),{});
+    CHECK(refused && saved==bytes);
+    in.close();
+    log.setHistoryLimit(1);
+    CHECK(log.historySize()==1 && log.offset()==1 && log.transcript()==L"中文\r\nlast");
+    log.feed("\x1b[?1049hALT");
+    CHECK(log.transcript()==L"ALT");
+    log.feed("\x1b[?1049l");
+    log.setHistoryLimit(0);
+    CHECK(log.historySize()==0 && log.transcript()==L"last");
+    writeAtomic(path,utf8(log.transcript()),true,true);
+    CHECK(std::filesystem::file_size(path)==4);
+    std::filesystem::remove(path);
+    std::cout<<"Split UTF-8 clusters, history trimming and UTF-8 transcript export OK\n";
+}
 static void history() {
     Screen s(4,2,2);
     s.feed("12345\r\n67\r\n8\r\n9");
@@ -151,6 +232,9 @@ static void preferences(const std::filesystem::path& path) {
     auto before=loadSettings(path);
     auto updated=before;
     updated.size=20;
+    updated.cursorShape=CursorShape::underline;
+    updated.cursorBlink=true;
+    updated.colorEmoji=false;
     updated.ctrlOPreview=false;
     updated.copyOnSelect=true;
     updated.font=L"Consolas";
@@ -163,6 +247,7 @@ static void preferences(const std::filesystem::path& path) {
     CHECK(actual.profiles.size()==1 && actual.size==20 && actual.font==updated.font);
     CHECK(actual.shell==updated.shell && actual.defaultWorkspace==updated.defaultWorkspace);
     CHECK(actual.copyOnSelect && !actual.ctrlOPreview);
+    CHECK(actual.cursorShape==CursorShape::underline && actual.cursorBlink && !actual.colorEmoji);
     CHECK(actual.keys.action('P')==CommandPalette && actual.keys.action('J')==NextPane && !actual.keys.action('T'));
     std::ifstream in(path,std::ios::binary);
     std::string text(std::istreambuf_iterator<char>(in),{});
@@ -335,8 +420,35 @@ static void checkThumbnailPixels(const Screen& screen) {
             auto expected=y<(height+1)/2?style.fg:style.bg;
             CHECK((static_cast<const DWORD*>(bits)[(top+y)*size.cx+x]&0xffffff)==expected);
         }
+        auto pixel=[&](int x,int y) { return static_cast<const DWORD*>(bits)[y*size.cx+x]&0xffffff; };
+        auto paint=[&](const Screen& sample,bool hidden=false) {
+            renderer.begin(nullptr,settings.background,dib.dc,&size);
+            renderer.paint(sample,area,settings,true,std::nullopt,false,hidden);
+            renderer.end(nullptr);
+            GdiFlush();
+        };
+        Screen sample(6,2,0);
+        sample.feed("\x1b[38;2;240;120;64m\x1b(0qqq\x1b(B\x1b[0m\x1b[4 q");
+        paint(sample);
+        CHECK(edge(4)<size.cx);
+        int middle=top+(height-int(std::round(renderer.scale)))/2;
+        for (int x=edge(0);x<edge(3);++x) CHECK(pixel(x,middle)==0xf07840);
+        CHECK(pixel(edge(3),top)==settings.background && pixel(edge(3),top+height-1)==settings.accent);
+        sample.feed("\x1b[5 q");
+        paint(sample);
+        CHECK(pixel(edge(3),top)==settings.accent && pixel(edge(4)-1,top)==settings.background);
+        paint(sample,true);
+        CHECK(pixel(edge(3),top)==settings.background);
+        sample.feed("\x1b[2 q");
+        paint(sample);
+        CHECK(pixel(edge(3)+1,top+1)!=settings.background);
+        sample.feed("\r\x1b[?25l\x1b[58:2::8:200:64;4:2m  ");
+        paint(sample);
+        int thickness=int(std::round(renderer.scale));
+        CHECK(pixel(edge(1),top+height-2*thickness)==0x08c840);
+        CHECK(pixel(edge(1),top+height-4*thickness)==0x08c840);
     }
-    std::cout<<"Thumbnail pixels at 100%, 125%, 150%, 175% and 200% OK\n";
+    std::cout<<"Thumbnail pixels, box lines, cursor and underline at 100%, 125%, 150%, 175% and 200% OK\n";
 }
 static void inlineImages() {
     CHECK(SUCCEEDED(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED)));
@@ -366,11 +478,14 @@ static void benchmark() {
     auto matches=screen.find(L"match",false);
     auto searched=clock::now();
     CHECK(matches.size()==20000);
+    CHECK(screen.historyCapacity()<size_t(screen.columns())*screen.historySize()/2);
+    auto cached=clock::now();
     for (int i=0;i<1000;++i) screen.reveal(matches[size_t(i)*19]);
     auto end=clock::now();
     auto ms=[](auto elapsed){return std::chrono::duration<double,std::milli>(elapsed).count();};
     std::cout<<"20k rows: feed_ms="<<ms(parsed-begin)<<" scan_ms="<<ms(searched-parsed)
-             <<" 1000_cached_reveals_ms="<<ms(end-searched)<<std::endl;
+             <<" 1000_cached_reveals_ms="<<ms(end-cached)<<" history_cells="<<screen.historyCapacity()
+             <<" full_grid_cells="<<screen.columns()*screen.historySize()<<std::endl;
 }
 static void input() {
     CHECK(flattenPaste(L"一行\r\n   二行\n\n三行\r\n")==L"一行 二行 三行");
@@ -408,6 +523,8 @@ int wmain(int argc,wchar_t** argv) {
         preferences(path);
         documents(path);
         parser();
+        vtExtensions();
+        clustersAndTranscript(path);
         history();
         wrapAndSearch();
         input();

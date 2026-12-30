@@ -45,6 +45,11 @@ struct Options {
         SetDlgItemTextW(dlg,IDC_FONTNAME,initial.font.c_str());
         SetDlgItemInt(dlg,IDC_FONTSIZE,initial.size,FALSE);
         SetDlgItemInt(dlg,IDC_HISTORY,initial.history,FALSE);
+        for (auto name:{L"竖线",L"方块",L"下划线"})
+            SendDlgItemMessageW(dlg,IDC_CURSOR_SHAPE,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(name));
+        SendDlgItemMessageW(dlg,IDC_CURSOR_SHAPE,CB_SETCURSEL,WPARAM(initial.cursorShape),0);
+        CheckDlgButton(dlg,IDC_CURSOR_BLINK,initial.cursorBlink);
+        CheckDlgButton(dlg,IDC_COLOR_EMOJI,initial.colorEmoji);
         CheckDlgButton(dlg,IDC_RESTORE,initial.restoreSessions);
         CheckDlgButton(dlg,IDC_AUTOCOPY,initial.copyOnSelect);
         CheckDlgButton(dlg,IDC_PASTEKEY,initial.ctrlVPaste);
@@ -74,6 +79,11 @@ struct Options {
         };
         updated.size=number(IDC_FONTSIZE,10,40);
         updated.history=number(IDC_HISTORY,0,20000);
+        auto shape=SendDlgItemMessageW(dlg,IDC_CURSOR_SHAPE,CB_GETCURSEL,0,0);
+        if (shape<0 || size_t(shape)>=std::size(cursorNames)) throw std::runtime_error("请选择光标形状");
+        updated.cursorShape=CursorShape(shape);
+        updated.cursorBlink=IsDlgButtonChecked(dlg,IDC_CURSOR_BLINK)==BST_CHECKED;
+        updated.colorEmoji=IsDlgButtonChecked(dlg,IDC_COLOR_EMOJI)==BST_CHECKED;
         updated.restoreSessions=IsDlgButtonChecked(dlg,IDC_RESTORE)==BST_CHECKED;
         updated.copyOnSelect=IsDlgButtonChecked(dlg,IDC_AUTOCOPY)==BST_CHECKED;
         updated.ctrlVPaste=IsDlgButtonChecked(dlg,IDC_PASTEKEY)==BST_CHECKED;
@@ -134,6 +144,8 @@ struct Palette {
         add(RestoreAll,L"恢复已关闭窗口      Ctrl+Alt+R",L"restore windows");
         add(PickPreview,L"打开文件预览",L"preview file");
         add(CopyPicture,L"复制为图片",L"copy image");
+        add(CopyHistory,L"复制全部输出      Ctrl+Alt+A",L"copy history transcript");
+        add(SaveHistory,L"导出终端输出      Ctrl+Alt+E",L"export history log transcript");
         add(PasteImage,L"粘贴图片路径",L"paste image");
         add(PasteLine,L"粘贴为单行",L"paste line");
         add(ToggleFullscreen,L"切换全屏      F11",L"fullscreen");

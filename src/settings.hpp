@@ -7,6 +7,9 @@
 #include <string>
 #include <string_view>
 
+enum class CursorShape { bar,block,underline };
+inline constexpr const wchar_t* cursorNames[]={L"bar",L"block",L"underline"};
+
 struct Settings : Theme {
     Settings() : Theme(themes.front()) {}
     Shortcuts keys;
@@ -16,6 +19,8 @@ struct Settings : Theme {
     bool copyOnSelect=false;
     int size = 16, history = 5000;
     bool ctrlOPreview=true,ctrlVPaste=true,restoreSessions=true;
+    CursorShape cursorShape=CursorShape::bar;
+    bool cursorBlink=false,colorEmoji=true;
 };
 void saveTheme(const std::filesystem::path& path,const Theme& theme);
 Settings loadSettings(const std::filesystem::path& path);

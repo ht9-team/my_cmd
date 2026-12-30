@@ -3,6 +3,9 @@
 shell = ''
 font = 'Cascadia Mono'
 font_size = 16          # device-independent pixels, 10..40
+cursor_shape = 'bar'    # bar, block or underline
+cursor_blink = false    # use the Windows caret interval when enabled
+color_emoji = true      # use available DirectWrite color fonts
 scrollback = 5000       # 0..20000 lines per pane
 # Pick a preset with Ctrl+Shift+K. Set theme = '' to use custom colors below.
 theme = 'My Cmd'

@@ -8,6 +8,12 @@ implemented 表示实现已入库，验收结果以对应提交的 Windows CI �
 
 ## Current Capabilities
 
+### 终端兼容性、输入与历史输出 · implemented
+- src/screen.cpp 解析冒号与分号颜色、独立下划线颜色、DEC G0/G1 线框、制表位、REP、光标样式、焦点上报和部分模式查询。src/renderer.cpp 按像素对齐线框，支持三种光标、斜体、上划线、五种下划线和 DirectWrite 彩色字体。
+- src/main.cpp 跟踪当前焦点，在组合期间使用系统预编辑，向输入法提供窗格范围和光标位置。tests/gui_tests.cpp 用合成消息和 ReadConsoleW 比对中文及补充平面字符。真实桌面输入法和混合 DPI 尚待验证。
+- src/buffer.cpp 缩短空白较多的历史行，重载时按窗格更新上限。Ctrl+Alt+A 复制保留的文字，Ctrl+Alt+E 以 UTF-8 原子写入，均隔离备用屏幕。tests/core_tests.cpp 覆盖分块输入、组合表情、重排、历史裁剪、文件覆盖保护和五档 DPI 采样。
+- .github/workflows/windows.yml 在 main 集中验证，生成带来源提交和 SHA-256 的归档。标签只发布本仓库相同提交的成功主分支推送产物，发布时再次核对四份程序。
+
 ### 跨版本验证与资源回收 · implemented
 - .github/workflows/windows.yml 在 Windows Server 2022 编译，在 Windows Server 2025 复用同一份便携程序及测试驱动。发布需两个版本均通过。手动运行可指定 1 至 120 分钟。
 - tests/gui_tests.cpp 在两个独立窗口交替分屏、输出、关闭窗格和标签，验证末行和原 shell 的状态。预热后允许每进程最多额外增加 6 个线程、24 个句柄和 8 个 GDI 对象，以容纳延迟初始化的系统缓存。结果只覆盖本次运行时段。
@@ -97,6 +103,7 @@ GUI、会话和终端核心均使用 C++20，系统 API 提供窗口、输入、
 Windows x64 构建及核心、GUI 集成测试在 GitHub Actions 执行。Windows 便携程序只需 my_cmd.exe，配置模板和许可证内嵌。发布时另附 Linux x64 musl 命令行客户端、两平台 UPX 版和 SHA-256 清单。
 
 ## Change Log
+- 2026-12-30 v0.10.0 增加终端样式、组合字符、光标和输入法处理、滚动历史压缩及文本导出，发布复用同一提交的已测文件。
 - 2026-12-30 v0.9.1 修复 UTF-16 Markdown 链接、图片渲染和预览快捷键，增加双窗口资源回收与跨系统验证。
 - 2026-12-30 v0.9.0 添加终端字符缩略图、线程池等待、搜索缓存与 CI 性能记录。
 - 2026-12-30 v0.8.0 加入图形设置、命令面板、快捷键冲突处理和按字段写回。

@@ -80,6 +80,14 @@ Settings loadSettings(const std::filesystem::path& path) {
     read("ctrl_o_preview",result.ctrlOPreview);
     read("ctrl_v_paste",result.ctrlVPaste);
     read("restore_sessions",result.restoreSessions);
+    read("cursor_blink",result.cursorBlink);
+    read("color_emoji",result.colorEmoji);
+    std::string shape="bar";
+    read("cursor_shape",shape);
+    auto cursor=wide(shape);
+    auto choice=std::find(std::begin(cursorNames),std::end(cursorNames),cursor);
+    if (choice==std::end(cursorNames)) throw std::runtime_error("cursor_shape 必须为 bar、block 或 underline");
+    result.cursorShape=CursorShape(choice-std::begin(cursorNames));
     std::string workspace;
     read("default_workspace",workspace);
     if (!workspace.empty()) result.defaultWorkspace=path.parent_path()/wide(workspace);
@@ -207,6 +215,10 @@ void savePreferences(const std::filesystem::path& path,const Settings& before,co
     flag("copy_on_select",before.copyOnSelect,updated.copyOnSelect);
     flag("ctrl_o_preview",before.ctrlOPreview,updated.ctrlOPreview);
     flag("ctrl_v_paste",before.ctrlVPaste,updated.ctrlVPaste);
+    flag("cursor_blink",before.cursorBlink,updated.cursorBlink);
+    flag("color_emoji",before.colorEmoji,updated.colorEmoji);
+    if (before.cursorShape!=updated.cursorShape)
+        changes.emplace_back("cursor_shape",quotedValue(cursorNames[size_t(updated.cursorShape)]));
     updated.keys.validate();
     for (size_t i=0;i<std::size(bindings);++i) {
         auto c=updated.keys.letters[i];

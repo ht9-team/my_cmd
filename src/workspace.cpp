@@ -1,3 +1,4 @@
+#include "resources.hpp"
 #include "workspace.hpp"
 #include "settings.hpp"
 #include "remote.hpp"
@@ -179,26 +180,6 @@ int Workspace::reopen() const {
         if (++count==32) break;
     }
     return count;
-}
-static void writeAtomic(const fs::path& file,const std::string& text,bool overwrite=true,bool external=false) {
-    auto temp=file;
-    if (external) {
-        GUID id{};
-        wchar_t suffix[40]{};
-        if (FAILED(CoCreateGuid(&id)) || !StringFromGUID2(id,suffix,40))
-            throw std::runtime_error("无法创建临时文件");
-        temp+=suffix;
-    }
-    temp+=L".tmp";
-    HANDLE f=CreateFileW(temp.c_str(),GENERIC_WRITE,0,nullptr,external?CREATE_NEW:CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
-    if (f==INVALID_HANDLE_VALUE) throw std::runtime_error("无法写入窗口记录");
-    DWORD n=0;
-    bool ok=WriteFile(f,text.data(),DWORD(text.size()),&n,nullptr) && n==text.size() && FlushFileBuffers(f);
-    CloseHandle(f);
-    if (!ok || !MoveFileExW(temp.c_str(),file.c_str(),(overwrite?MOVEFILE_REPLACE_EXISTING:0)|MOVEFILE_WRITE_THROUGH)) {
-        DeleteFileW(temp.c_str());
-        throw std::runtime_error("无法保存窗口记录");
-    }
 }
 void Workspace::save(const Snapshot& state) {
     if (!enabled() || state.tabs.empty()) return;

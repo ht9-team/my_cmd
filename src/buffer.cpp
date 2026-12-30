@@ -6,8 +6,26 @@
 int Row::used() const {
     int n=int(size());
     while (n && (*this)[n-1].width==1 && (*this)[n-1].text.empty() &&
-           (*this)[n-1].style.bg==Default) --n;
+           (*this)[n-1].style.bg==Default && !(*this)[n-1].style.inverse &&
+           !(*this)[n-1].style.underline && !(*this)[n-1].style.strike && !(*this)[n-1].style.overline) --n;
     return n;
+}
+void Row::compact() {
+    // Omit unused right padding only in scrollback. A live grid must retain
+    // its full column count for addressing and wide-character repairs.
+    size_t length=size_t(used());
+    resize(length);
+    if (capacity()>length+16 && length*4<capacity()*3) shrink_to_fit();
+}
+size_t Screen::historyCapacity() const {
+    size_t cells=0;
+    for (const auto& line:history) cells+=line.capacity();
+    return cells;
+}
+void Screen::setHistoryLimit(int lines) {
+    limit=std::max(0,lines);
+    while (int(history.size())>limit) history.pop_front();
+    view=std::min(view,historySize());
 }
 
 // Rewrap the ordinary console only. Full-screen applications own the layout of the alternate grid.
@@ -58,7 +76,10 @@ void Screen::reflow(int columns,int lines) {
     }
     int first=std::clamp(int(result.size())-lines,0,cursor.y);
     history.clear();
-    for (int i=std::max(0,first-limit);i<first;++i) history.push_back(std::move(result[i]));
+    for (int i=std::max(0,first-limit);i<first;++i) {
+        result[i].compact();
+        history.push_back(std::move(result[i]));
+    }
     normal.rows.clear();
     for (int i=first;i<std::min(int(result.size()),first+lines);++i)
         normal.rows.push_back(std::move(result[i]));

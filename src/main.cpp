@@ -22,6 +22,7 @@
 #include <imm.h>
 #include <cmath>
 #include <cstring>
+#include <cwchar>
 #include <memory>
 #include <stdexcept>
 #include <utility>
@@ -248,26 +249,69 @@ class Window {
     }
     int initialSize;
     wchar_t high=0;
+    UINT_PTR inputPane=0;
+    bool hasFocus=false,composing=false,blinkTimer=false,blinkOff=false;
     bool selecting=false, mouseDown=false;
     int wheel=0;
     Pane& active() { return *tabs[current].focus; }
     int cols(Rect r) const { return std::max(2,int((r.w-2*renderer.gutter)/renderer.cell)); }
     int rows(Rect r) const { return std::max(1,int((r.h-2*renderer.gutter)/renderer.line)); }
-    void redraw() { InvalidateRect(hwnd,nullptr,FALSE); }
-    void positionIme() {
-        if (tabs.empty()) return;
+    void syncInput() {
+        auto next=hasFocus && !tabs.empty() && !browser.open && !gallery.open && !finding &&
+            !IsIconic(hwnd)?active().id:UINT_PTR{};
+        if (next!=inputPane) {
+            if (inputPane) for (auto& tab:tabs) {
+                if (auto p=tab.root->findPane(inputPane)) {
+                    if (p->session && p->screen.focusEvents) p->session->send("\x1b[O");
+                    break;
+                }
+            }
+            inputPane=next;
+            high=0;
+            blinkOff=false;
+            if (next && active().session && active().screen.focusEvents) active().session->send("\x1b[I");
+        }
+        bool blink=false;
+        if (next && !composing) {
+            const auto& screen=active().screen;
+            blink=screen.cursorVisible && !screen.offset() &&
+                screen.cursorBlink.value_or(screen.cursorStyle?(screen.cursorStyle%2!=0):settings.cursorBlink);
+        }
+        if (blink && !blinkTimer) {
+            auto interval=GetCaretBlinkTime();
+            if (interval && interval!=INFINITE) blinkTimer=SetTimer(hwnd,5,interval,nullptr)!=0;
+        } else if (!blink && blinkTimer) {
+            KillTimer(hwnd,5);
+            blinkTimer=blinkOff=false;
+        }
+    }
+    void redraw() { syncInput(); InvalidateRect(hwnd,nullptr,FALSE); }
+    POINT imeAnchor() {
         auto& p=active();
         auto [x,y]=p.screen.cursor();
+        return {std::lround(p.box.x+renderer.gutter+x*renderer.cell),
+                std::lround(p.box.y+renderer.gutter+y*renderer.line)};
+    }
+    void positionIme(bool fontChanged=false) {
+        if (tabs.empty() || browser.open || gallery.open || finding) return;
         HIMC ctx=ImmGetContext(hwnd);
         if (!ctx) return;
+        if (fontChanged) {
+            LOGFONTW font{};
+            font.lfHeight=-std::lround(settings.size*renderer.scale);
+            font.lfCharSet=DEFAULT_CHARSET;
+            wcsncpy_s(font.lfFaceName,settings.font.c_str(),_TRUNCATE);
+            ImmSetCompositionFontW(ctx,&font);
+        }
         COMPOSITIONFORM form{};
         form.dwStyle=CFS_POINT;
-        form.ptCurrentPos={LONG(p.box.x+renderer.gutter+x*renderer.cell),
-                           LONG(p.box.y+renderer.gutter+y*renderer.line)};
+        form.ptCurrentPos=imeAnchor();
         ImmSetCompositionWindow(ctx,&form);
         CANDIDATEFORM cand{};
-        cand.dwStyle=CFS_CANDIDATEPOS;
-        cand.ptCurrentPos={form.ptCurrentPos.x,form.ptCurrentPos.y+LONG(renderer.line)};
+        cand.dwStyle=CFS_EXCLUDE;
+        cand.ptCurrentPos=form.ptCurrentPos;
+        auto [x,y]=form.ptCurrentPos;
+        cand.rcArea={x,y,x+LONG(std::ceil(renderer.cell)),y+LONG(renderer.line)};
         ImmSetCandidateWindow(ctx,&cand);
         ImmReleaseContext(hwnd,ctx);
     }
@@ -427,6 +471,7 @@ class Window {
     void configure() {
         syncColors();
         renderer.configure(settings,GetDpiForWindow(hwnd));
+        positionIme(true);
         auto font=CreateFontW(-int(14*renderer.scale),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,
                               OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");
         if (font) {
@@ -759,6 +804,7 @@ class Window {
                     if (!searchScheduled) searchScheduled=SetTimer(hwnd,2,180,nullptr)!=0;
                 }
                 if (screen.title!=old) { caption(); redraw(); }
+                if (composing && pane==&active()) positionIme();
                 if (i==current && !browser.open) redraw();
                 return;
             }
@@ -793,7 +839,7 @@ class Window {
                 renderer.fill(p->box,settings.background);
                 if (p==&active() && panes.size()>1)
                     renderer.fill({p->box.x,p->box.y,p->box.w,2*s},settings.accent);
-                renderer.paint(p->screen,p->box,settings,p==&active() && GetFocus()==hwnd,p->selection);
+                renderer.paint(p->screen,p->box,settings,p->id==inputPane,p->selection,false,blinkOff && !print);
             }
             if (auto divider=dragging?dragging:tabs[current].root->barAt(chrome.pointerX,chrome.pointerY))
                 renderer.fill(divider->divider,settings.accent,0.72f);
@@ -843,6 +889,32 @@ class Window {
         if (mode!=CopyMode::automatic) p.selection.reset();
         redraw();
     } catch (const std::exception& ex) { notice(wide(ex.what())); }
+    void transcript(bool save) {
+        // Capture before opening the modal picker. While it pumps messages
+        // another tab may become active or the emitting process may exit.
+        auto text=active().screen.transcript();
+        if (text.empty()) return notice(L"当前窗格没有可导出的文字");
+        if (!save) {
+            if (!clipboard::writeText(hwnd,text)) throw std::runtime_error("无法复制输出");
+            return notice(L"已复制全部输出");
+        }
+        std::wstring path(32768,L'\0');
+        path.replace(0,10,L"my_cmd.txt");
+        OPENFILENAMEW dialog{sizeof(dialog)};
+        dialog.hwndOwner=hwnd;
+        dialog.lpstrFilter=L"UTF-8 文本\0*.txt\0日志文件\0*.log\0所有文件\0*.*\0";
+        dialog.lpstrTitle=L"导出当前窗格的终端输出";
+        dialog.lpstrDefExt=L"txt";
+        dialog.lpstrFile=path.data();
+        dialog.nMaxFile=DWORD(path.size());
+        dialog.Flags=OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST|OFN_OVERWRITEPROMPT;
+        if (!GetSaveFileNameW(&dialog)) {
+            if (CommDlgExtendedError()) throw std::runtime_error("无法选择输出文件");
+            return;
+        }
+        writeAtomic(path.c_str(),utf8(text),true,true);
+        notice(L"已保存 UTF-8 文本");
+    }
     void copyImage() try {
         auto& pane=active();
         auto size=clipboard::copyImage(hwnd,renderer,pane.screen,settings,pane.selection);
@@ -899,6 +971,8 @@ class Window {
                 if (finding) runSearch();
                 notice(L"Scrollback cleared");
                 break;
+            case CopyHistory: transcript(false); break;
+            case SaveHistory: transcript(true); break;
             case CommandPalette: {
                 auto chosen=showCommands(hwnd,settings.keys);
                 if (chosen && IsWindow(hwnd)) action(chosen);
@@ -920,6 +994,11 @@ class Window {
             }
             case ReloadSettings: {
                 auto updated=loadSettings(appDirectory()/L"settings.toml");
+                if (updated.history!=settings.history) for (auto& tab:tabs) for (auto* pane:tab.panes()) {
+                    auto offset=pane->screen.offset();
+                    pane->screen.setHistoryLimit(updated.history);
+                    if (pane->screen.offset()!=offset) pane->selection.reset();
+                }
                 settings=std::move(updated);
                 if (!settings.restoreSessions) KillTimer(hwnd,4);
                 else if (startTracking()) SetTimer(hwnd,4,4000,nullptr);
@@ -1022,6 +1101,8 @@ class Window {
         add(Browse,L"浏览当前目录");
         add(PickPreview,settings.ctrlOPreview && !active().remote && !active().screen.alternate()?L"打开文件预览…\tCtrl+O":L"打开文件预览…");
         add(SearchBuffer,L"搜索历史…");
+        add(CopyHistory,L"复制全部输出\tCtrl+Alt+A");
+        add(SaveHistory,L"导出终端输出…\tCtrl+Alt+E");
         add(ClearHistory,L"清除滚动历史");
         add(SelectScreen,L"选择当前屏幕");
         add(Copy,L"复制文字");
@@ -1062,6 +1143,8 @@ class Window {
     }
     bool key(unsigned vk) {
         if (tabs.empty() || vk==VK_PROCESSKEY || vk==VK_PACKET) return false;
+        if (composing) return false;
+        blinkOff=false;
         bool ctrl=pressed(VK_CONTROL), shift=pressed(VK_SHIFT), alt=pressed(VK_MENU);
         if (browser.open) {
             if (alt && vk==VK_F4) return false;
@@ -1083,6 +1166,8 @@ class Window {
             return true;
         }
         if (ctrl && alt && !shift && !pressed(VK_RMENU)) {
+            if (vk=='A') { action(CopyHistory); return true; }
+            if (vk=='E') { action(SaveHistory); return true; }
             if (vk=='C') { action(CopyPicture); return true; }
             if (vk=='V') { action(PasteImage); return true; }
             if (vk=='L') { action(PasteLine); return true; }
@@ -1139,6 +1224,7 @@ class Window {
         if (high && ch>=0xdc00 && ch<=0xdfff) str+=high;
         high=0;
         str+=ch;
+        blinkOff=false;
         active().send((alt ? "\x1b" : "")+utf8(str));
         redraw();
     }
@@ -1338,6 +1424,10 @@ class Window {
             return 0;
         case WM_TIMER:
             if (wp==4) { saveWindow(); return 0; }
+            if (wp==5) {
+                if (blinkTimer) { blinkOff=!blinkOff; redraw(); }
+                return 0;
+            }
             KillTimer(hwnd,wp);
             if (wp==1) { feedback.clear(); redraw(); }
             if (wp==2) runSearch();
@@ -1348,7 +1438,7 @@ class Window {
             chrome.pointerX=chrome.pointerY=-1;
             redraw(); return 0;
         case WM_ERASEBKGND: return 1;
-        case WM_SIZE: if (wp!=SIZE_MINIMIZED) layout(); return 0;
+        case WM_SIZE: if (wp!=SIZE_MINIMIZED) layout(); else syncInput(); return 0;
         case WM_DPICHANGED: {
             auto rc=*reinterpret_cast<RECT*>(lp);
             configure();
@@ -1361,7 +1451,12 @@ class Window {
             reinterpret_cast<MINMAXINFO*>(lp)->ptMinTrackSize={MulDiv(350,dpi,96),MulDiv(220,dpi,96)};
             return 0;
         }
-        case WM_SETFOCUS: case WM_KILLFOCUS: redraw(); return 0;
+        case WM_SETFOCUS: case WM_KILLFOCUS:
+            hasFocus=msg==WM_SETFOCUS;
+            if (!hasFocus) composing=false;
+            else positionIme(true);
+            redraw();
+            return 0;
         case WM_SETCURSOR:
             if (LOWORD(lp)==HTCLIENT) {
                 POINT pos{};
@@ -1381,7 +1476,47 @@ class Window {
                 return TRUE;
             }
             break;
-        case WM_IME_STARTCOMPOSITION: positionIme(); break;
+        case WM_INPUTLANGCHANGE: positionIme(true); break;
+        case WM_IME_STARTCOMPOSITION:
+            composing=true;
+            if (!tabs.empty() && !browser.open && !gallery.open && !finding) {
+                active().selection.reset();
+                active().screen.scrollView(-active().screen.offset());
+            }
+            positionIme(true);
+            redraw();
+            break;
+        case WM_IME_COMPOSITION:
+            // Let the system own the preedit and emit committed WM_IME_CHAR
+            // exactly once. Never send GCS_COMPSTR to the child.
+            positionIme();
+            break;
+        case WM_IME_ENDCOMPOSITION: composing=false; redraw(); break;
+        case WM_IME_NOTIFY: if (wp==IMN_OPENCANDIDATE) positionIme(); break;
+        case WM_IME_REQUEST:
+            if (wp==IMR_QUERYCHARPOSITION && lp && !tabs.empty() && !browser.open && !gallery.open && !finding) {
+                auto query=reinterpret_cast<IMECHARPOSITION*>(lp);
+                if (query->dwSize<sizeof(*query) || query->dwCharPos!=0) break;
+                query->pt=imeAnchor();
+                ClientToScreen(hwnd,&query->pt);
+                query->cLineHeight=UINT(renderer.line);
+                auto box=active().box;
+                query->rcDocument={LONG(box.x),LONG(box.y),LONG(box.x+box.w),LONG(box.y+box.h)};
+                MapWindowPoints(hwnd,nullptr,reinterpret_cast<POINT*>(&query->rcDocument),2);
+                return TRUE;
+            }
+            break;
+        case WM_UNICHAR:
+            if (wp==UNICODE_NOCHAR) return TRUE;
+            if (!tabs.empty() && !gallery.open && !browser.open && wp<=0x10ffff && !(wp>=0xd800 && wp<=0xdfff)) {
+                high=0;
+                if (wp>=0x10000) {
+                    auto cp=wp-0x10000;
+                    character(wchar_t(0xd800+(cp>>10)),false);
+                    character(wchar_t(0xdc00+(cp&1023)),false);
+                } else character(wchar_t(wp),false);
+            }
+            return 0;
         case WM_DROPFILES: {
             HDROP drop=reinterpret_cast<HDROP>(wp);
             std::wstring path(DragQueryFileW(drop,0,nullptr,0)+1,0);
@@ -1411,7 +1546,9 @@ class Window {
                     if (HIWORD(wp)==EN_CHANGE && finding) searchScheduled=SetTimer(hwnd,2,80,nullptr)!=0;
                 } else action(LOWORD(wp));
                 return 0;
-            case WM_CHAR: case WM_SYSCHAR: if (!gallery.open && !browser.open) character(wchar_t(wp),msg==WM_SYSCHAR); return 0;
+            case WM_IME_CHAR: case WM_CHAR: case WM_SYSCHAR:
+                if (!gallery.open && !browser.open) character(wchar_t(wp),msg==WM_SYSCHAR && !pressed(VK_RMENU));
+                return 0;
             case WM_MOUSEWHEEL: scroll(wp,lp); return 0;
             case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: case WM_LBUTTONUP: case WM_RBUTTONDOWN: case WM_RBUTTONUP:
             case WM_MBUTTONDOWN: case WM_MBUTTONUP: case WM_MOUSEMOVE:

@@ -26,9 +26,12 @@ class Renderer {
     Ptr<ID2D1DCRenderTarget> printTarget;
     ID2D1RenderTarget* target=nullptr;
     Ptr<ID2D1SolidColorBrush> brush;
-    Ptr<IDWriteTextFormat> regular, bold, label, heading, mini, subtitle;
-    Ptr<IDWriteTextFormat> format(const wchar_t* name, float size, bool strong);
-    void draw(std::wstring_view text, Rect rect, uint32_t color, IDWriteTextFormat* font, float opacity=1);
+    Ptr<IDWriteTextFormat> regular, bold, italic, boldItalic, label, heading, mini, subtitle;
+    bool fixedPitch=true;
+    Ptr<IDWriteTextFormat> format(const wchar_t* name, float size, bool strong,bool slanted=false);
+    void draw(std::wstring_view text, Rect rect, uint32_t color, IDWriteTextFormat* font, float opacity=1,bool colorFont=false);
+    bool boxGlyph(std::wstring_view text,Rect rect,uint32_t color,float opacity);
+    void underline(Rect rect,uint32_t color,unsigned kind);
 public:
     Renderer();
     float cell=10, line=20, scale=1, gutter=12, bar=44, status=26;
@@ -44,5 +47,5 @@ public:
     void code(std::wstring_view s,Rect rect,uint32_t color) { draw(s,rect,color,mini.Get()); }
     void strong(std::wstring_view s,Rect rect,uint32_t color) { draw(s,rect,color,subtitle.Get()); }
     void paint(const Screen& screen, Rect area, const Settings& settings,
-               bool focus, const std::optional<Selection>& selection,bool exporting=false);
+               bool focus, const std::optional<Selection>& selection,bool exporting=false,bool blinkOff=false);
 };

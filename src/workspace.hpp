@@ -14,11 +14,21 @@ struct SavedNode {
     std::filesystem::path directory;
 };
 inline constexpr size_t MaxTabs=128,MaxPanes=256,MaxPerTab=16;
+inline constexpr size_t MaxTabName=64;
+std::wstring cleanTabName(std::wstring text);
+struct TabOptions {
+    std::wstring name;
+    bool pinned=false,zoomed=false;
+};
+struct SavedTab {
+    std::vector<SavedNode> nodes;
+    TabOptions options;
+};
 struct Snapshot {
     int current=0;
     RECT normal{};
     bool maximized=false,recovered=false;
-    std::vector<std::vector<SavedNode>> tabs;
+    std::vector<SavedTab> tabs;
 };
 class Workspace {
     std::filesystem::path root,file;

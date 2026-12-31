@@ -11,7 +11,7 @@ struct Rect {
     bool contains(float px,float py) const { return px>=x && py>=y && px<x+w && py<y+h; }
     D2D1_RECT_F bounds() const { return {x,y,x+w,y+h}; }
 };
-enum class Icon { Terminal, Link, Plus, Down, Up, Close, Split, Search, Folder, Palette, Dots };
+enum class Icon { Terminal, Link, Plus, Down, Up, Close, Split, Search, Folder, Palette, Dots, Pin, Tabs };
 struct Selection {
     Point start, end;
     bool contains(int x,int y) const;

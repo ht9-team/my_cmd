@@ -268,6 +268,29 @@ static void checkPackage(App& app,const wchar_t* exe) {
     DWORD code=1;
     if (!GetExitCodeProcess(app.pi.hProcess,&code) || code!=0) throw std::runtime_error("Probe exit status");
 }
+static HWND actionDialog(App& app,unsigned id,int child) {
+    PostMessageW(app.window,WM_COMMAND,id,0);
+    HWND dlg=nullptr;
+    app.wait([&]{
+        dlg=GetWindow(app.window,GW_ENABLEDPOPUP);
+        return dlg && dlg!=app.window && IsWindowVisible(dlg) && GetDlgItem(dlg,child);
+    },"Native action dialog");
+    return dlg;
+}
+static void nameTab(App& app,const wchar_t* name) {
+    auto dlg=actionDialog(app,RenameTab,IDC_TABNAME);
+    SendDlgItemMessageW(dlg,IDC_TABNAME,WM_SETTEXT,0,reinterpret_cast<LPARAM>(name));
+    PostMessageW(dlg,WM_COMMAND,IDOK,0);
+    app.wait([&]{return !IsWindow(dlg) && app.caption().find(name)!=std::wstring::npos;},"Apply tab name");
+}
+static HWND filterPanes(App& app,const wchar_t* query,int expected) {
+    auto dlg=actionDialog(app,SwitchPane,IDC_QUERY);
+    SendDlgItemMessageW(dlg,IDC_QUERY,WM_SETTEXT,0,reinterpret_cast<LPARAM>(query));
+    auto found=SendDlgItemMessageW(dlg,IDC_RESULTS,LB_GETCOUNT,0,0);
+    if (found!=expected) throw std::runtime_error("Pane filter expected "+std::to_string(expected)+
+                                                 " entries, got "+std::to_string(found));
+    return dlg;
+}
 static void preview(App& app,const wchar_t* exe) {
     app.launch(exe,L"cmd.exe /D /Q");
     MoveWindow(app.window,10,10,1020,620,TRUE);
@@ -331,15 +354,35 @@ static void preview(App& app,const wchar_t* exe) {
     Sleep(180);
     capture(app.window,"search.bmp");
     app.send(WM_COMMAND,DismissSearch);
+    nameTab(app,L"构建与发布");
+    app.send(WM_COMMAND,PinTab);
+    app.send(WM_MBUTTONDOWN,MK_MBUTTON,MAKELPARAM(52,21));
+    app.send(WM_MBUTTONUP,0,MAKELPARAM(52,21));
+    if (app.caption().find(L"[1/2]")==std::wstring::npos) throw std::runtime_error("Pinned tab protection");
+    int beforeZoom=capture(app.window,"pinned.bmp");
+    app.send(WM_COMMAND,ZoomPane);
+    if (capture(app.window,"zoomed.bmp")>=0) throw std::runtime_error("Divider still visible when zoomed");
+    auto picker=filterPanes(app,L"",3);
+    capture(picker,"pane-picker.bmp");
+    SendDlgItemMessageW(picker,IDC_QUERY,WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"build output"));
+    if (SendDlgItemMessageW(picker,IDC_RESULTS,LB_GETCOUNT,0,0)!=1) throw std::runtime_error("Pane title filter");
+    PostMessageW(picker,WM_COMMAND,IDOK,0);
+    app.wait([&]{return app.caption().find(L"Build output")!=std::wstring::npos &&
+                         app.caption().find(L"窗格已放大")!=std::wstring::npos;},"Switcher focuses hidden live pane");
+    app.send(WM_COMMAND,NextPane);
+    app.send(WM_COMMAND,ZoomPane);
+    if (beforeZoom<0 || capture(app.window,nullptr)!=beforeZoom) throw std::runtime_error("Lost split after zoom");
+    app.send(WM_COMMAND,PinTab);
+    nameTab(app,L"");
+    if (app.caption().find(L"构建与发布")!=std::wstring::npos) throw std::runtime_error("Clear custom title");
+    app.send(WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(55,20));
+    app.send(WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(280,20));
+    app.send(WM_LBUTTONUP,0,MAKELPARAM(280,20));
+    if (app.caption().find(L"[2/2]")==std::wstring::npos) throw std::runtime_error("Reorder after unpin");
+    std::cout<<"Pin, middle-click protection, zoom, hidden pane selection and reset OK\n";
     MoveWindow(app.window,10,10,1120,735,TRUE);
     auto dialog=[&](unsigned id,int child) {
-        PostMessageW(app.window,WM_COMMAND,id,0);
-        HWND dlg=nullptr;
-        app.wait([&]{
-            dlg=GetWindow(app.window,GW_ENABLEDPOPUP);
-            return dlg && dlg!=app.window && IsWindowVisible(dlg) && GetDlgItem(dlg,child);
-        },"Native settings or command dialog");
-        return dlg;
+        return actionDialog(app,id,child);
     };
     auto preferences=dialog(Preferences,IDC_HISTORY);
     capture(preferences,"preferences.bmp");
@@ -488,10 +531,43 @@ static void checkWorkspace(const wchar_t* exe) {
         App a,b;
         a.launch(exe,L"--new");
         folder(a,one,L"FIRST");
+        nameTab(a,L"项目主页");
+        a.send(WM_COMMAND,PinTab);
         a.send(WM_COMMAND,NewTab);
         folder(a,two,L"SECOND");
         a.send(WM_COMMAND,Right);
         folder(a,three,L"THIRD");
+        nameTab(a,L"开发分屏");
+        a.send(WM_COMMAND,ZoomPane);
+        auto second=filterPanes(a,L"第二个 目录",1);
+        PostMessageW(second,WM_COMMAND,IDOK,0);
+        a.wait([&]{return a.caption().find(L"SECOND")!=std::wstring::npos;},"Switch by Unicode directory");
+        a.send(WM_COMMAND,NextPane);
+        a.send(WM_COMMAND,DuplicateTab);
+        if (a.caption().find(L"副本")==std::wstring::npos || a.caption().find(L"[3/3]  (2)")==std::wstring::npos ||
+            a.caption().find(L"窗格已放大")==std::wstring::npos) throw std::runtime_error("Duplicate split layout");
+        auto copyPath=[&](const fs::path& expected) {
+            a.wait([&]{
+                a.send(WM_COMMAND,CopyDirectory);
+                return checkClipboard(a.window,expected.c_str());
+            },"Copy live pane directory");
+        };
+        copyPath(three);
+        a.type(L"echo ok>duplicate.txt");
+        a.wait([&]{return fs::exists(three/L"duplicate.txt");},"Duplicate starts in the focused directory");
+        a.send(WM_COMMAND,NextPane);
+        copyPath(two);
+        a.send(WM_COMMAND,TabHere);
+        a.type(L"echo ok>new-here.txt");
+        a.wait([&]{return fs::exists(two/L"new-here.txt");},"New local tab inherits directory");
+        a.send(WM_COMMAND,CloseTab);
+        auto stale=filterPanes(a,L"副本",2);
+        // Close the referenced tab while the modal picker is pumping messages.
+        a.send(WM_COMMAND,CloseTab);
+        PostMessageW(stale,WM_COMMAND,IDOK,0);
+        a.wait([&]{return !IsWindow(stale) && a.caption().find(L"THIRD")!=std::wstring::npos &&
+                             a.caption().find(L"[2/2]")!=std::wstring::npos;},"Discard stale pane choice");
+        std::cout<<"Duplicate layout, copied paths, original shell state and stale picker selection OK\n";
         b.launch(exe,L"--here \""+four.wstring()+L"\"");
         b.type(L"title OTHER");
         b.wait([&]{return b.caption().find(L"OTHER")!=std::wstring::npos;},"Separate My Cmd window");
@@ -557,14 +633,19 @@ static void checkWorkspace(const wchar_t* exe) {
         // Use this non-owning window only for the duration of each operation.
         if (view.caption().find(L"[2/2]")!=std::wstring::npos && view.caption().find(L"(2)")!=std::wstring::npos) {
             foundSplit=true;
+            if (view.caption().find(L"开发分屏")==std::wstring::npos ||
+                view.caption().find(L"窗格已放大")==std::wstring::npos) throw std::runtime_error("Restored tab metadata");
             check(view,three);
             view.send(WM_COMMAND,NextPane);
             check(view,two);
             view.send(WM_COMMAND,CloseTab);
+            if (view.caption().find(L"项目主页")==std::wstring::npos) throw std::runtime_error("Restored first name");
             check(view,one);
             view.send(WM_COMMAND,ReopenTab);
             view.wait([&]{return view.caption().find(L"[2/2]")!=std::wstring::npos &&
-                                  view.caption().find(L"(2)")!=std::wstring::npos;},"Undo closed split tab");
+                                  view.caption().find(L"(2)")!=std::wstring::npos &&
+                                  view.caption().find(L"开发分屏")!=std::wstring::npos &&
+                                  view.caption().find(L"窗格已放大")!=std::wstring::npos;},"Undo named and zoomed split tab");
             fs::remove(two/L"restored.txt");
             check(view,two);
             view.send(WM_COMMAND,CloseTab);
@@ -587,10 +668,15 @@ static void checkWorkspace(const wchar_t* exe) {
             view.window=h;
             if (view.caption().find(L"[2/2]")!=std::wstring::npos) {
                 ++split;
+                if (view.caption().find(L"开发分屏")==std::wstring::npos ||
+                    view.caption().find(L"窗格已放大")==std::wstring::npos) throw std::runtime_error("Named workspace lost tab state");
                 check(view,three);
                 view.send(WM_COMMAND,NextPane);
                 check(view,two);
                 view.send(WM_COMMAND,CloseTab);
+                view.send(WM_MBUTTONDOWN,MK_MBUTTON,MAKELPARAM(52,21));
+                view.send(WM_MBUTTONUP,0,MAKELPARAM(52,21));
+                if (view.caption().find(L"项目主页")==std::wstring::npos) throw std::runtime_error("Workspace pin not restored");
                 check(view,one);
             } else check(view,four);
             view.send(WM_COMMAND,CloseTab);

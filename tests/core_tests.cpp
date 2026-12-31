@@ -347,13 +347,36 @@ static void snapshots(const std::filesystem::path& root) {
     {
         Workspace ws;
         CHECK(ws.begin(false,{},state));
-        state.tabs={{SavedNode{}}};
-        state.tabs[0][0].directory=root;
+        auto& tab=state.tabs.emplace_back();
+        tab.nodes.emplace_back().directory=root;
+        tab.options={L"开发 \"一\" 🚀",true,false};
+        CHECK(cleanTabName(L"  调试\r\n窗口  ")==L"调试窗口");
+        CHECK(cleanTabName(std::wstring(MaxTabName-1,L'x')+L"🚀").size()==MaxTabName-1);
+        CHECK(cleanTabName(L"   ").empty());
         ws.save(state);
         auto bundle=workspaceFolder()/L"开发.toml";
         exportBundle(bundle,1,false);
         auto saved=readBundle(bundle);
-        CHECK(saved.size()==1 && saved[0].tabs.at(0).at(0).directory==root);
+        CHECK(saved.size()==1 && saved[0].tabs.at(0).nodes.at(0).directory==root);
+        CHECK(saved[0].tabs[0].options.name==tab.options.name && saved[0].tabs[0].options.pinned);
+        // No new keys are required for older session records. Normalize a
+        // hand-edited order without moving focus to an unrelated tab.
+        auto mixed=[&](int current) {
+            std::ofstream out(bundle,std::ios::binary);
+            out<<"workspace_version=1\n[[windows]]\nversion=1\ncurrent="<<current<<"\n"
+               <<"[[windows.tabs]]\nnodes=[{split=0}]\n"
+               <<"[[windows.tabs]]\nname='  置顶  '\npinned=true\nzoomed=true\n"
+               <<"nodes=[{split=1,ratio=0.4},{split=0},{split=0,focus=true}]\n"
+               <<"[[windows.tabs]]\nname='solo'\nzoomed=true\nnodes=[{split=0}]\n";
+            out.close();
+            return readBundle(bundle).at(0);
+        };
+        auto migrated=mixed(0);
+        CHECK(migrated.current==1 && migrated.tabs[1].options.name.empty() && !migrated.tabs[1].options.pinned);
+        CHECK(migrated.tabs[0].options.name==L"置顶" && migrated.tabs[0].options.zoomed);
+        CHECK(migrated.tabs[0].nodes[2].focused && !migrated.tabs[2].options.zoomed);
+        CHECK(mixed(1).current==0 && mixed(2).current==2);
+        std::cout<<"Legacy tabs, Unicode names, pin order, active pane and zoom persistence OK\n";
         std::ofstream(bundle)<<"workspace_version = 1\nwindows = []\n";
         bool badBundle=false;
         try { (void)readBundle(bundle); } catch (const std::exception&) { badBundle=true; }
@@ -382,6 +405,7 @@ static void snapshots(const std::filesystem::path& root) {
         Snapshot restored;
         CHECK(ws.begin(true,{},restored));
         CHECK(restored.tabs.size()==1 && restored.maximized && !restored.recovered);
+        CHECK(restored.tabs[0].options.pinned && restored.tabs[0].options.name==state.tabs[0].options.name);
         ws.discard();
     }
     CHECK(fs::is_empty(root/L"MyCmd"/L"Sessions"));

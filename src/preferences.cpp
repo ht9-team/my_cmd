@@ -1,4 +1,5 @@
 #include "preferences.hpp"
+#include "workspace.hpp"
 #include "dialogs.h"
 #include <algorithm>
 #include <stdexcept>
@@ -112,6 +113,26 @@ INT_PTR CALLBACK optionsProc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp) try {
     return TRUE;
 }
 
+INT_PTR CALLBACK tabNameProc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp) try {
+    if (msg==WM_INITDIALOG) {
+        SetWindowLongPtrW(dlg,DWLP_USER,lp);
+        auto edit=GetDlgItem(dlg,IDC_TABNAME);
+        SendMessageW(edit,EM_SETLIMITTEXT,MaxTabName,0);
+        SetWindowTextW(edit,reinterpret_cast<const std::wstring*>(lp)->c_str());
+        SendMessageW(edit,EM_SETSEL,0,-1);
+        return TRUE;
+    }
+    if (msg!=WM_COMMAND) return FALSE;
+    if (LOWORD(wp)==IDOK) {
+        auto value=reinterpret_cast<std::wstring*>(GetWindowLongPtrW(dlg,DWLP_USER));
+        *value=cleanTabName(readText(dlg,IDC_TABNAME));
+        EndDialog(dlg,IDOK);
+        return TRUE;
+    }
+    if (LOWORD(wp)==IDCANCEL) { EndDialog(dlg,IDCANCEL); return TRUE; }
+    return FALSE;
+} catch (const std::exception&) { EndDialog(dlg,IDCANCEL); return TRUE; }
+
 struct Palette {
     const PickerFilter& choices;
     const wchar_t* title;
@@ -205,6 +226,13 @@ INT_PTR CALLBACK commandsProc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp) try {
     return FALSE;
 } catch (const std::exception&) { EndDialog(dlg,0); return TRUE; }
 }
+std::optional<std::wstring> editTabName(HWND parent,std::wstring initial) {
+    auto result=DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_TABNAME),parent,tabNameProc,
+                                reinterpret_cast<LPARAM>(&initial));
+    if (result==-1) throw std::runtime_error("无法打开重命名窗口");
+    if (result!=IDOK) return std::nullopt;
+    return initial;
+}
 bool showPreferences(HWND parent,const Settings& current) {
     Options form{current,current.keys};
     auto result=DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_PREFERENCES),parent,optionsProc,
@@ -240,6 +268,13 @@ unsigned showCommands(HWND parent,const Shortcuts& keys) {
         add(Wsl,L"适用于 Linux 的 Windows 子系统",L"wsl");
         add(Sftp,L"SFTP 连接",L"sftp");
         add(ReopenTab,L"恢复关闭的标签      Ctrl+Alt+T",L"reopen tab");
+        add(SwitchPane,L"查找标签和窗格      Ctrl+Alt+F",L"switch tab pane directory");
+        add(RenameTab,L"重命名标签      Ctrl+Alt+N",L"rename tab");
+        add(PinTab,L"固定或取消固定标签      Ctrl+Alt+P",L"pin unpin tab");
+        add(DuplicateTab,L"复制标签布局      Ctrl+Alt+D",L"duplicate tab layout");
+        add(ZoomPane,L"放大或还原窗格      Ctrl+Alt+Z",L"zoom pane");
+        add(CopyDirectory,L"复制工作目录      Ctrl+Alt+Y",L"copy directory path");
+        add(TabHere,L"在当前目录新建标签",L"tab here directory");
         add(OpenWorkspace,L"打开工作区      Ctrl+Alt+O",L"open workspace");
         add(SaveWorkspace,L"另存工作区      Ctrl+Alt+W",L"save workspace");
         add(SaveAll,L"保存全部窗口      Ctrl+Alt+S",L"save sessions");

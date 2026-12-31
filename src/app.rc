@@ -75,10 +75,22 @@ BEGIN
     PUSHBUTTON "取消", IDCANCEL,235,203,58,19
 END
 
+IDD_TABNAME DIALOGEX 0,0,280,99
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "My Cmd · 重命名标签"
+FONT 9, "Microsoft YaHei UI"
+BEGIN
+    LTEXT "标签名称", -1, 12,10,250,11
+    EDITTEXT IDC_TABNAME,12,24,256,16,ES_AUTOHSCROLL
+    LTEXT "留空即可恢复程序提供的标题。", -1, 12,46,256,12
+    DEFPUSHBUTTON "保存", IDOK,142,69,60,19
+    PUSHBUTTON "取消", IDCANCEL,208,69,60,19
+END
+
 IDI_MYCMD ICON "my_cmd.ico"
 1 VERSIONINFO
-FILEVERSION 0,11,0,0
-PRODUCTVERSION 0,11,0,0
+FILEVERSION 0,12,0,0
+PRODUCTVERSION 0,12,0,0
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0
 FILEOS 0x40004L
@@ -89,11 +101,11 @@ BEGIN
     BLOCK "040904B0"
     BEGIN
       VALUE "FileDescription", "My Cmd terminal for Windows\0"
-      VALUE "FileVersion", "0.11.0\0"
+      VALUE "FileVersion", "0.12.0\0"
       VALUE "InternalName", "my_cmd\0"
       VALUE "OriginalFilename", "my_cmd.exe\0"
       VALUE "ProductName", "My Cmd\0"
-      VALUE "ProductVersion", "0.11.0\0"
+      VALUE "ProductVersion", "0.12.0\0"
     END
   END
   BLOCK "VarFileInfo"

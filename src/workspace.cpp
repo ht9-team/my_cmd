@@ -13,6 +13,14 @@
 #include <stdexcept>
 
 namespace fs=std::filesystem;
+std::wstring cleanTabName(std::wstring text) {
+    std::erase_if(text,[](wchar_t c){return c<32 || c==127 || c==0x2028 || c==0x2029;});
+    text.erase(0,text.find_first_not_of(L' '));
+    if (text.size()>MaxTabName) text.resize(MaxTabName);
+    if (!text.empty() && text.back()>=0xd800 && text.back()<=0xdbff) text.pop_back();
+    text.erase(text.find_last_not_of(L' ')+1);
+    return text;
+}
 namespace {
 fs::path localRoot();
 std::string serialize(const Snapshot& state) {
@@ -22,7 +30,7 @@ std::string serialize(const Snapshot& state) {
     toml::array tabs;
     for (auto& tab:state.tabs) {
         toml::array nodes;
-        for (auto& item:tab) {
+        for (auto& item:tab.nodes) {
             toml::table n{{"split",item.split}};
             if (item.split) n.insert("ratio",double(item.ratio));
             else {
@@ -33,6 +41,9 @@ std::string serialize(const Snapshot& state) {
             nodes.push_back(std::move(n));
         }
         toml::table t;
+        if (!tab.options.name.empty()) t.insert("name",utf8(tab.options.name));
+        if (tab.options.pinned) t.insert("pinned",true);
+        if (tab.options.zoomed && tab.nodes.size()>1) t.insert("zoomed",true);
         t.insert("nodes",std::move(nodes));
         tabs.push_back(std::move(t));
     }
@@ -55,9 +66,13 @@ Snapshot parseSnapshot(const toml::table& data) {
                         y+std::clamp(data["h"].value_or(680),220,16384)};
     size_t panes=0;
     for (auto& tab:*tabs) {
-        auto nodes=toml::node_view{tab}["nodes"].as_array();
+        toml::node_view entry{tab};
+        auto nodes=entry["nodes"].as_array();
         if (!nodes || nodes->empty() || nodes->size()>2*MaxPerTab-1) invalid();
-        auto& out=result.tabs.emplace_back();
+        auto& saved=result.tabs.emplace_back();
+        saved.options.name=cleanTabName(wide(entry["name"].value_or(std::string{})));
+        saved.options.pinned=entry["pinned"].value_or(false);
+        saved.options.zoomed=nodes->size()>1 && entry["zoomed"].value_or(false);
         int needed=1;
         for (auto& nodeValue:*nodes) {
             toml::node_view item{nodeValue};
@@ -76,10 +91,18 @@ Snapshot parseSnapshot(const toml::table& data) {
                 node.shell=ShellKind(std::clamp(item["shell"].value_or(0),0,int(ShellKind::remote)));
                 node.directory=wide(item["directory"].value_or(std::string{}));
             }
-            out.push_back(std::move(node));
+            saved.nodes.push_back(std::move(node));
         }
         if (needed) invalid();
     }
+    // Hand-edited files can interleave pinned and normal tabs. Follow the
+    // active tab through the same stable partition used for display.
+    auto pinned=[](const SavedTab& tab){return tab.options.pinned;};
+    auto active=result.tabs.begin()+result.current;
+    auto before=std::count_if(result.tabs.begin(),active,pinned);
+    if (pinned(*active)) result.current=int(before);
+    else result.current+=int(std::count_if(active,result.tabs.end(),pinned));
+    std::stable_partition(result.tabs.begin(),result.tabs.end(),pinned);
     return result;
 }
 fs::path backup(fs::path path) { return path.replace_extension(L".bak"); }
@@ -217,7 +240,7 @@ std::vector<Snapshot> parseBundle(const toml::table& data) {
         auto window=parseSnapshot(*item.as_table());
         if (serialize(window).size()>MaxBytes) throw std::runtime_error("单个窗口记录超过 2 MiB");
         for (auto& tab:window.tabs)
-            for (auto& node:tab) if (!node.split && ++panes>MaxPanes)
+            for (auto& node:tab.nodes) if (!node.split && ++panes>MaxPanes)
                 throw std::runtime_error("工作区超过 256 个窗格");
         result.push_back(std::move(window));
     }

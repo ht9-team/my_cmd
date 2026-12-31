@@ -146,6 +146,13 @@ void Renderer::icon(Icon glyph,Rect rect,uint32_t color) {
             dot(x+p.x*s,y+p.y*s,1.2f*s,color);
         break;
     case Icon::Dots: for (int i=-1;i<=1;++i) dot(x+5*i*s,y,1.3f*s,color); break;
+    case Icon::Pin:
+        stroke(-4,-6,4,-6); stroke(-3,-6,-3,0); stroke(3,-6,3,0);
+        stroke(-3,0,-5,3); stroke(3,0,5,3); stroke(-5,3,5,3); stroke(0,3,0,8);
+        break;
+    case Icon::Tabs:
+        box(-7,-4,11,10); stroke(-4,-7,7,-7); stroke(7,-7,7,3);
+        break;
     }
 }
 void Renderer::fill(Rect rect, uint32_t color, float alpha) {

@@ -6,5 +6,6 @@ enum Action : unsigned {
     SelectScreen, Ssh, Sftp, SearchBuffer, FindPrevious, FindNext, ToggleCase, DismissSearch,
     ClearHistory, OpenSettings, ReloadSettings, ToggleFullscreen, ShowMenu, ShowThemes, CopyPicture, PasteImage, CopyLine, PasteLine,
     SaveAll, RestoreAll, RegisterShell, UnregisterShell, Browse, PickPreview, BrowseHere, RetryDirectory, ReopenTab, SaveWorkspace, OpenWorkspace, Preferences, CommandPalette,
-    CopyHistory, SaveHistory, ProfileBase=2000
+    CopyHistory, SaveHistory, RenameTab, PinTab, DuplicateTab, SwitchPane, ZoomPane, CopyDirectory, TabHere,
+    ProfileBase=2000
 };

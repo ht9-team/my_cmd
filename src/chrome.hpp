@@ -20,5 +20,5 @@ struct Chrome {
     void layout(const Renderer& r,float width,size_t current,size_t total,bool search);
     void draw(Renderer& r,const Settings& colors,bool matchCase,std::wstring_view counter) const;
     void tab(Renderer& r,const Settings& colors,size_t slot,std::wstring_view title,
-             bool active,bool remote,bool unread) const;
+             bool active,bool remote,bool unread,bool pinned) const;
 };

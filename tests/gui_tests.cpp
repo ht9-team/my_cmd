@@ -1306,6 +1306,15 @@ static void checkViewer(const wchar_t* exe) {
     press(VK_DOWN);
     ready(L"viewer.cpp");
     capture(app.window,"syntax.bmp");
+    click(client.right-px(81),71);
+    auto lines=picker("Open line picker");
+    SendDlgItemMessageW(lines,IDC_QUERY,WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"999999"));
+    if (IsWindowEnabled(GetDlgItem(lines,IDOK))) throw std::runtime_error("Out of range line");
+    confirm(lines,L"18");
+    ready(L"第 18 行");
+    press(VK_ESCAPE);
+    ready(L"viewer.cpp");
+    std::cout<<"Line picker rejects invalid input and jumps to a source line OK\n";
     app.send(WM_COMMAND,Copy);
     if (!checkClipboard(app.window,L"#include")) throw std::runtime_error("Source clipboard");
     press(VK_UP);

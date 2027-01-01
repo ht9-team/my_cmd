@@ -16,6 +16,7 @@ enum class FileFilter { all,picture,markdown,text,code,folders };
 inline constexpr const wchar_t* filterNames[]={L"全部类型",L"图片",L"Markdown",L"文本与日志",L"源码与配置",L"仅文件夹"};
 bool isPicture(const std::filesystem::path& file);
 bool isMarkdown(const std::filesystem::path& file);
+FileFilter fileType(const FileItem& item);
 bool showFile(const FileItem& item,FileFilter filter);
 enum class FileOrder { name,reverseName,newest,oldest,largest,smallest };
 inline constexpr const wchar_t* orderNames[]={L"名称升序",L"名称降序",L"最近修改",L"最早修改",L"从大到小",L"从小到大"};

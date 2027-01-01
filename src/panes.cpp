@@ -64,6 +64,14 @@ SavedTab snapshotTab(const Tab& tab) {
 // Modal dialogs pump output messages. Snapshot display data, then resolve the
 // chosen key against the current tree or history after the dialog closes.
 namespace {
+std::wstring pickerPrefix(const TabOptions& options) {
+    auto label=options.group;
+    if (options.color) {
+        if (!label.empty()) label+=L" · ";
+        label+=tabColorNames[options.color];
+    }
+    return label.empty()?L"":L"["+label+L"]  ";
+}
 struct Target {
     UINT_PTR key;
     std::wstring title,group,path,extra;
@@ -98,11 +106,11 @@ UINT_PTR choosePane(HWND owner,const Theme& theme,const std::vector<Tab>& tabs,c
             number+=std::to_wstring(i+1);
             if (panes.size()>1) number+=L"."+std::to_wstring(j+1);
             std::wstring label=tab.options.pinned?L"[固定]  ":L"";
-            label+=tab.options.prefix();
+            label+=pickerPrefix(tab.options);
             if (!tab.options.name.empty()) label+=tab.options.name+L"  ·  ";
             label+=pane.tabTitle();
             targets.push_back({pane.id,std::move(label),std::move(number),
-                               pane.remote?L"":pane.cwd().wstring(),pane.label+L" "+tabColorNames[tab.options.color],&pane==&active});
+                               pane.remote?L"":pane.cwd().wstring(),pane.label,&pane==&active});
         }
     }
     return pick(owner,theme,targets,false);
@@ -117,8 +125,7 @@ UINT_PTR ClosedTabs::choose(HWND owner,const Theme& theme) const {
     std::vector<Target> targets;
     for (const auto& entry:items) {
         auto& saved=entry.tab;
-        Target t{entry.id,saved.options.prefix()+entry.title,std::to_wstring((saved.nodes.size()+1)/2)+L" 窗格",{},{}};
-        t.extra=tabColorNames[saved.options.color];
+        Target t{entry.id,pickerPrefix(saved.options)+entry.title,std::to_wstring((saved.nodes.size()+1)/2)+L" 窗格",{},{}};
         if (saved.options.pinned) t.title=L"[固定]  "+t.title;
         for (auto& n:saved.nodes) if (!n.split && n.shell!=ShellKind::remote) {
             if (n.focused) t.path=n.directory.wstring();

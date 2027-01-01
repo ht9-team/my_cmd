@@ -11,7 +11,7 @@ public:
     struct Entry {
         std::filesystem::path path;
         int depth=0;
-        bool expanded=false;
+        bool expanded=false,leaf=false;
     };
     std::vector<Entry> nodes;
     int cursor=0,first=0;

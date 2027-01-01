@@ -21,7 +21,7 @@ Browser::Result Browser::contextMenu(POINT point) try {
     auto target=tree.open()?tree.current():selected;
     NativeMenu menu;
     enum : unsigned { EnterFolder=1,CopyContent,CopyPath,CopyName,CopyFolder,FindText,
-        NewTerminal,Bookmark,Sort,Sidebar,Reset,Refresh,TreeView,Filter,OpenSelected,QuotedPath };
+        NewTerminal,Bookmark,Sort,Sidebar,Reset,Refresh,TreeView,Filter,OpenSelected,QuotedPath,GoLine };
     if (directory) menu.add(EnterFolder,L"进入选中目录\tEnter");
     else menu.add(CopyContent,image?L"复制图片\tCtrl+C":L"复制原文\tCtrl+C",
                   !loading && (image || !document.source.empty()));
@@ -32,6 +32,7 @@ Browser::Result Browser::contextMenu(POINT point) try {
     menu.add(CopyFolder,L"复制当前目录",!folder.empty());
     menu.separator();
     menu.add(FindText,L"查找本页文字\tCtrl+F",!loading && !document.blocks.empty());
+    menu.add(GoLine,L"转到本页行号…\tCtrl+J",canGoToLine());
     menu.add(NewTerminal,L"在当前目录打开终端\tCtrl+Enter",!folder.empty());
     menu.add(Bookmark,favorite?L"取消收藏当前目录\tCtrl+D":L"收藏当前目录\tCtrl+D",!folder.empty());
     menu.separator();
@@ -57,6 +58,7 @@ Browser::Result Browser::contextMenu(POINT point) try {
             hint=clipboard::writeText(owner,command==CopyName?target.filename().wstring():folder.wstring())
                 ?(command==CopyName?L"已复制名称":L"已复制当前目录"):L"无法复制文字";
             break;
+        case GoLine: goToLine(); break;
         case FindText: locate(false); break;
         case NewTerminal: return Result::terminal;
         case Bookmark: favorites(true); break;

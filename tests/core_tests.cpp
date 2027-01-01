@@ -155,9 +155,13 @@ static void linksAndFilters() {
     CHECK(path && !path->web && path->text==L"C:\\项目 目录\\read me.md");
     CHECK(terminalLink(files,{9,0},true)==path && !terminalLink(files,{5,0},false));
     auto relative=terminalLink(files,{27,0},true);
-    CHECK(relative && relative->text==L"src/main.cpp");
+    CHECK(relative && relative->text==L"src/main.cpp" && relative->line==42);
     auto diagnostic=terminalLink(files,{3,1},true);
-    CHECK(diagnostic && diagnostic->text==L"..\\src\\win.cpp");
+    CHECK(diagnostic && diagnostic->text==L"..\\src\\win.cpp" && diagnostic->line==18);
+    Screen quoted(60,3,0);
+    quoted.feed("\"C:\\with spaces\\src.cpp\"(112,2): warning");
+    auto warning=terminalLink(quoted,{8,0},true);
+    CHECK(warning && warning->line==112 && warning->text==L"C:\\with spaces\\src.cpp");
     for (auto token:{"file:///C:/x.exe","ftp://example.org","https://","http://user@host/",
                     "javascript:hello","\\\\server\\folder\\test.txt","C:drive.txt","abc.txt:stream"}) {
         Screen bad(80,2,0);
@@ -169,6 +173,7 @@ static void linksAndFilters() {
     CHECK(showFile({L"hello.JPG"},FileFilter::picture) && !showFile({L"hello.jpg"},FileFilter::text));
     CHECK(showFile({L"指南.MDOWN"},FileFilter::markdown) && showFile({L"test.LOG"},FileFilter::text));
     CHECK(showFile({L"src.cpp"},FileFilter::code) && showFile({L"settings.TOML"},FileFilter::code));
+    CHECK(showFile({L"CMakeLists.txt"},FileFilter::code) && !showFile({L"CMakeLists.txt"},FileFilter::text));
     CHECK(showFile({L"test",true},FileFilter::picture) && !showFile({L"test"},FileFilter::folders));
     std::cout<<"Wrapped URL, wide quoted path, diagnostic locations, remote guard and file filters OK\n";
 }

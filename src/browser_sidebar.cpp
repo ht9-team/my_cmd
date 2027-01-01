@@ -105,8 +105,7 @@ void Browser::drawSidebar(Renderer& r,const Settings& t,float top,float bar) {
     }
     r.icon(Icon::Sort,{sortButton.x,sortButton.y,26*s,30*s},listing?muted:accent);
     if (side>=176*s) {
-        auto label=tree.open()?L"目录树":filter!=FileFilter::all?filterNames[size_t(filter)]:orderNames[size_t(view.order)];
-        if (side<204*s && !tree.open()) label=filter==FileFilter::all?L"排序":L"筛选";
+        auto label=side>=204*s?orderNames[size_t(view.order)]:L"排序";
         r.text(label,{35*s,top,sortButton.w-31*s,bar},ink);
         if (side>=265*s && !tree.open()) {
             auto count=std::to_wstring(items.size())+(truncated?L"+":L"")+L" 项";
@@ -144,7 +143,7 @@ std::wstring Browser::statusText() const {
     if (resizing || hovered==&divider) return L"拖动分隔线调整宽度，双击恢复默认";
     if (hovered==&sidebarButton) return view.hidden?L"显示文件列表    F9    ·    重置布局    Ctrl+F9":L"隐藏文件列表    F9    ·    重置布局    Ctrl+F9";
     if (hovered==&treeButton) return tree.open()?L"返回文件列表    F6":L"目录树    F6";
-    if (hovered==&filterButton) return L"筛选文件类型    Ctrl+T";
+    if (hovered==&filterButton) return std::wstring(L"筛选文件类型    Ctrl+T    ·    ")+filterNames[size_t(filter)];
     if (hovered==&sortButton) return L"按名称、大小或修改时间排序    Ctrl+S";
     if (hovered==&star) return favorite?L"取消收藏当前目录    Ctrl+D":L"收藏当前目录    Ctrl+D";
     if (hovered==&bookmarks) return L"打开或管理收藏目录    Ctrl+G";
@@ -153,6 +152,7 @@ std::wstring Browser::statusText() const {
     if (hovered==&up) return L"上级目录    Alt+↑";
     if (hovered==&address) return L"转到路径    Ctrl+L";
     if (hovered==&fileSearch) return L"定位文件    Ctrl+P";
+    if (hovered==&lineButton) return L"转到本页指定行    Ctrl+J";
     if (hovered==&textSearch) return L"查找本页文字    Ctrl+F";
     if (hovered==&close) return L"返回终端    Esc";
     if (hovered==&choose) return L"打开文件    Ctrl+O";
@@ -168,5 +168,8 @@ std::wstring Browser::statusText() const {
                L"    ·    "+modifiedText(item.modified);
     }
     if (!hint.empty()) return hint;
+    if (filter!=FileFilter::all)
+        return std::wstring(filterNames[size_t(filter)])+L"    ·    "+std::to_wstring(items.size())+
+            L" / "+std::to_wstring(items.size()+excluded.size())+L" 项    Ctrl+T 更改筛选";
     return info.empty()?L"↑ ↓ 选择文件    Enter 打开目录":info;
 }

@@ -10,14 +10,14 @@
 #include <utility>
 
 namespace mycmd {
-void Window::files(const std::filesystem::path& path,bool prompt) {
+void Window::files(const std::filesystem::path& path,bool prompt,unsigned line) {
     if (finding) showSearch(false);
     if (gallery.open) finishGallery(false);
     if (GetCapture()==hwnd) ReleaseCapture();
     SetFocus(hwnd);
     browser.attach(hwnd,settings);
     if (prompt) browser.pick(hwnd,path);
-    else browser.browse(path);
+    else browser.browse(path,{},false,line);
     caption();
     redraw();
 }

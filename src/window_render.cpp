@@ -187,7 +187,10 @@ void Window::draw(HDC print) {
             start+=51*s;
         }
         std::wstring status=feedback.empty()?saveError:feedback;
-        if (hover) status=(hover->web?L"Ctrl + 单击打开网页    ":L"Ctrl + 单击预览    ")+hover->text;
+        if (hover) {
+            status=(hover->web?L"Ctrl + 单击打开网页    ":L"Ctrl + 单击预览    ")+hover->text;
+            if (hover->line) status+=L"    第 "+std::to_wstring(hover->line)+L" 行";
+        }
         if (status.empty() && !p.pendingDirectory.empty()) status=L"待重试目录 · "+p.pendingDirectory.wstring();
         if (status.empty()) {
             if (auto b=chrome.hit(chrome.pointerX,chrome.pointerY)) status=b->hint+settings.keys.label(b->action,L"    ");

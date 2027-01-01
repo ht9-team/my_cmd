@@ -23,6 +23,7 @@ void FolderTree::append(int parent,const std::vector<FileItem>& items,bool trunc
     }
     info=truncated?L"目录树已截断，可进入子目录继续查看":children.empty()?L"没有子目录":L"";
     nodes[parent].expanded=!children.empty();
+    nodes[parent].leaf=children.empty() && !truncated;
     nodes.insert(nodes.begin()+parent+1,std::make_move_iterator(children.begin()),std::make_move_iterator(children.end()));
     if (cursor>parent) cursor+=int(children.size());
 }
@@ -37,6 +38,7 @@ void FolderTree::toggle(HWND owner) {
     }
     auto& node=nodes[cursor];
     info.clear();
+    if (node.leaf) { info=L"没有子目录，按 F5 刷新"; return; }
     if (node.expanded) {
         int end=cursor+1;
         while (end<int(nodes.size()) && nodes[end].depth>node.depth) ++end;

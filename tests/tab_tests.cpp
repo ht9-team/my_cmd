@@ -189,13 +189,20 @@ void checkTabManagement(const wchar_t* exe) {
     command(CloseTab);
     expect(L"项目主页",L"HISTORY_TEST");
     if (!contains(L"LAST_VISIBLE_LINE")) throw std::runtime_error("Pinned session state was lost");
-    app.type(L"cls & echo README.md& title LINK_READY");
+    app.type(L"cls & echo src/main.cpp:42:7& title LINK_READY");
     expect(L"LINK_READY",L"");
-    app.wait([&]{return contains(L"README.md");},"Terminal path printed");
+    app.wait([&]{return contains(L"src/main.cpp:42:7");},"Terminal path printed");
     auto hit=MAKELPARAM(MulDiv(40,dpi,96),MulDiv(67,dpi,96));
     app.send(WM_LBUTTONDOWN,MK_CONTROL|MK_LBUTTON,hit);
     app.send(WM_LBUTTONUP,MK_CONTROL,hit);
-    expect(L"README.md",L"文件预览");
+    expect(L"main.cpp",L"第 42 行");
+    capture(app.window,"diagnostic-line.bmp");
+    PostMessageW(app.window,WM_KEYDOWN,VK_ESCAPE,1);
+    PostMessageW(app.window,WM_KEYUP,VK_ESCAPE,1);
+    app.wait([&] {
+        auto name=app.caption();
+        return name.find(L"main.cpp")!=name.npos && name.find(L"第 42 行")==name.npos;
+    },"Dismiss diagnostic highlight without closing file");
     std::cout<<"Terminal Ctrl+click opens relative path in built-in viewer OK\n";
     std::cout<<"Tab order, previous tab, pinned boundary, cancel, three close groups and undo OK\n";
 }

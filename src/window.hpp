@@ -61,7 +61,7 @@ class Window {
     static COLORREF nativeColor(uint32_t color);
     void syncColors();
     void previewTheme(int index);
-    void files(const std::filesystem::path& path,bool prompt=false);
+    void files(const std::filesystem::path& path,bool prompt=false,unsigned line=0);
     void browserAction(Browser::Result result);
     void showGallery();
     void finishGallery(bool apply);

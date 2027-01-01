@@ -65,18 +65,21 @@ class Browser {
     float scale=1,measured=0,extent=0;
     std::wstring info,error,hint;
     Rect area,list,body,up,choose,launch,close,mode,minus,plus;
-    Rect fileSearch,textSearch,back,forward,address;
+    Rect fileSearch,textSearch,lineButton,back,forward,address;
     const Rect* hovered=nullptr;
     const Rect* control(float x,float y) const;
     std::wstring query;
     std::vector<TextHit> matches;
     size_t currentHit=0,revision=0;
     bool sensitive=false,seekHit=false;
+    unsigned pendingLine=0,focusLine=0;
+    bool canGoToLine() const;
+    void goToLine();
     void locate(bool files);
     void jump(size_t which);
     void highlight(Renderer& r,const Settings& settings,IDWriteTextLayout* layout,float x,float y);
     float imageScale() const;
-    void select(int i,const Visit* restore=nullptr);
+    void select(int i,const Visit* restore=nullptr,unsigned line=0);
     void resetPreview();
     void requestFile(uintmax_t page,bool asSource);
     void measure(Renderer& r,float available,float until);
@@ -94,7 +97,7 @@ public:
     const Path& directory() const { return folder; }
     const Path& selectedFolder() const { return tree.open()?tree.current():selected; }
     void attach(HWND hwnd,const Settings& settings);
-    void browse(const Path& path,const Path& focus={},bool refresh=false);
+    void browse(const Path& path,const Path& focus={},bool refresh=false,unsigned line=0);
     void receive();
     std::wstring title() const;
     void pick(HWND window,const Path& start);

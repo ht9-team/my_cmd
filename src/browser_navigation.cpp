@@ -46,9 +46,10 @@ void Browser::pick(HWND window,const Path& start) {
     o.Flags=OFN_EXPLORER|OFN_FILEMUSTEXIST|OFN_NOCHANGEDIR;
     if (GetOpenFileNameW(&o)) browse(buffer.c_str());
 }
-void Browser::browse(const Path& requested,const Path& focus,bool refresh) {
+void Browser::browse(const Path& requested,const Path& focus,bool refresh,unsigned line) {
     ++revision;
     loader.submit(owner,{PreviewRequest::list,requested,focus,0,false,refresh,view.order});
+    pendingLine=line;
     interrupted=interrupted || (loading && !listing);
     pending=refresh?Travel::refresh:Travel::open;
     open=listing=loading=true;
@@ -123,6 +124,7 @@ std::wstring Browser::title() const {
     if (pageCount>1) name+=L" ["+std::to_wstring(requestedPage+1)+L"/"+std::to_wstring(pageCount)+L"]";
     if (source) name+=L" · 源码";
     if (!matches.empty()) name+=L" · 匹配 "+std::to_wstring(currentHit+1)+L"/"+std::to_wstring(matches.size());
+    if (focusLine) name+=L" · 第 "+std::to_wstring(focusLine)+L" 行";
     if (image && zoom==1) name+=L" · 100%";
     if (tree.open()) name+=L"  ·  目录树";
     if (filter!=FileFilter::all) name+=L"  ·  "+std::wstring(filterNames[size_t(filter)]);
@@ -158,7 +160,7 @@ void Browser::receive() {
         favorite=out->favorite;
         first=0;
         hover=-1;
-        select(out->contents.index,&restore);
+        select(out->contents.index,&restore,std::exchange(pendingLine,0u));
         if (filter!=FileFilter::all) applyFilter(filter);
         return;
     }
@@ -171,12 +173,22 @@ void Browser::receive() {
     error=std::move(out->error);
     info=std::move(out->info);
     hint.clear();
+    if (focusLine) {
+        if (!canGoToLine() || pageCount>1 || focusLine>document.blocks.size()) {
+            if (pageCount>1) hint=L"此文件已分页，可按 Ctrl+J 跳转本页行号";
+            else if (canGoToLine()) hint=L"行号超出文件范围";
+            focusLine=0;
+        } else {
+            seekHit=true;
+            hint=L"第 "+std::to_wstring(focusLine)+L" 行    Ctrl+J 转到行    Esc 清除";
+        }
+    }
 }
 void Browser::reveal() {
     if (index>=0) first=std::clamp(first,std::max(0,index-visible+1),index);
     first=std::clamp(first,0,std::max(0,int(items.size())-visible));
 }
-void Browser::select(int i,const Visit* restore) {
+void Browser::select(int i,const Visit* restore,unsigned line) {
     index=i;
     reveal();
     selected=i<0?Path{}:items[i].path;
@@ -187,7 +199,10 @@ void Browser::select(int i,const Visit* restore) {
         resetPreview();
         listing=loading=false;
     } else if (restore && restore->selected==selected) requestFile(restore->page,restore->source);
-    else requestFile(0,false);
+    else {
+        requestFile(0,line && isMarkdown(selected));
+        focusLine=line;
+    }
 }
 void Browser::step(int by) {
     if (items.empty()) return;
@@ -218,13 +233,23 @@ void Browser::applyFilter(FileFilter next) {
 void Browser::chooseFilter() try {
     if (listing) return;
     auto stamp=revision;
-    auto chosen=showPicker(owner,*theme,L"文件类型",L"保留所有子目录和当前预览，选择全部类型清除筛选",
+    size_t counts[std::size(filterNames)]{};
+    for (auto listPtr:{&items,&excluded}) for (const auto& item:*listPtr) {
+        auto type=fileType(item);
+        if (type!=FileFilter::all) ++counts[size_t(type)];
+        ++counts[0];
+    }
+    auto chosen=showPicker(owner,*theme,L"文件类型",L"保留子目录和当前预览，选择全部类型清除筛选",
         [&](std::wstring_view query,bool) {
             PickerRows rows;
             constexpr const wchar_t* labels[]={L"all",L"images png jpg gif webp",L"md markdown",L"txt log csv",L"code cpp json toml",L"folders"};
-            for (size_t i=0;i<std::size(filterNames);++i)
-                if (matchesTerms(std::wstring(filterNames[i])+L" "+labels[i],query))
-                    rows.push_back({unsigned(i+1),filterNames[i],i==size_t(filter)?L"当前":L"",labels[i]});
+            constexpr const wchar_t* details[]={L"",L"PNG、JPG、WebP 等",L"MD、Markdown、MDown",L"TXT、LOG、CSV 等",L"C++、Python、TOML 等",L""};
+            for (size_t i=0;i<std::size(filterNames);++i) {
+                if (!matchesTerms(std::wstring(filterNames[i])+L" "+labels[i]+L" "+details[i],query)) continue;
+                auto name=std::wstring(filterNames[i])+(i==size_t(filter)?L"    ·    当前":L"");
+                auto count=std::to_wstring(counts[i])+(truncated?L"+":L"")+(i && i!=size_t(FileFilter::folders)?L" 文件":L" 项");
+                rows.push_back({unsigned(i+1),std::move(name),std::move(count),details[i]});
+            }
             return rows;
         },{},nullptr,L"筛选",256,unsigned(filter)+1);
     if (!open || revision!=stamp || !chosen || chosen>std::size(filterNames)) return;

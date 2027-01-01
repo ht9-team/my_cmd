@@ -17,20 +17,31 @@ bool webUrl(Text s) {
     auto host=s.substr(n,s.find_first_of(L"/?#",n)-n);
     return !host.empty() && host.front()!=L':' && host.find(L'@')==host.npos;
 }
-bool filePath(Text& s) {
+unsigned lineNumber(Text value) {
+    if (value.size()>9) return 0;
+    unsigned result=0;
+    for (auto c:value) result=result*10+unsigned(c-L'0');
+    return result;
+}
+void diagnostic(Text& s,unsigned& line) {
     // GCC/Clang path:line:column and MSVC path(line,column).
     for (int i=0;i<2;++i) {
         auto pos=s.rfind(L':');
         if (pos==s.npos || !digits(s.substr(pos+1))) break;
+        line=lineNumber(s.substr(pos+1));
         s=s.substr(0,pos);
     }
     auto paren=s.rfind(L'(');
     if (paren!=s.npos && s.ends_with(L')')) {
         auto numbers=s.substr(paren+1,s.size()-paren-2);
         auto comma=numbers.find(L',');
-        if (digits(numbers.substr(0,comma)) && (comma==numbers.npos || digits(numbers.substr(comma+1))))
+        if (digits(numbers.substr(0,comma)) && (comma==numbers.npos || digits(numbers.substr(comma+1)))) {
+            line=lineNumber(numbers.substr(0,comma));
             s=s.substr(0,paren);
+        }
     }
+}
+bool filePath(Text s) {
     if (s.empty() || s.find_first_of(L"<>\"|?*")!=s.npos || s.starts_with(L'/') || s.starts_with(L'\\')) return false;
     if (s.find(L':')!=s.npos)
         return s.size()>=3 && ((s[0]>=L'A' && s[0]<=L'Z') || (s[0]>=L'a' && s[0]<=L'z')) &&
@@ -94,9 +105,21 @@ std::optional<TerminalLink> terminalLink(const Screen& screen,Point hit,bool all
     Text token=line.substr(begin,end-begin);
     if (token.empty() || std::any_of(token.begin(),token.end(),badChar)) return {};
     bool web=webUrl(token);
-    if (!web && (!allowFiles || !filePath(token))) return {};
+    unsigned number=0;
+    if (!web) {
+        if (!allowFiles) return {};
+        if (quoted) {
+            // A suffix outside quotes belongs to the diagnostic, not to the filename.
+            auto suffix=line.substr(end+1);
+            suffix=suffix.substr(0,suffix.find_first_not_of(L":0123456789(),"));
+            if (suffix.ends_with(L':')) suffix.remove_suffix(1);
+            diagnostic(suffix,number);
+            if (!suffix.empty()) number=0;
+        } else diagnostic(token,number);
+        if (!filePath(token)) return {};
+    }
     if (at<begin || at>=begin+token.size()) return {};
     auto last=positions[begin+token.size()-1];
     last.x+=screen.row(last.y)[last.x].width-1;
-    return TerminalLink{std::wstring(token),web,positions[begin],last};
+    return TerminalLink{std::wstring(token),web,positions[begin],last,number};
 }

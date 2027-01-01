@@ -60,7 +60,7 @@ jobs:
           .\build\Release\gui_tests.exe (Resolve-Path .\portable\my_cmd.exe).Path --manage
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Add-Type -AssemblyName System.Drawing
-          foreach ($name in 'terminal','search','compact','themes','light','markdown','source','text','image','embedded','syntax','preferences','settings-preview','settings-startup','settings-keys','settings-light','connection','rename','commands','inline','find-text','found-table','found-log','actual-size','pinned','zoomed','pane-picker','recent-tabs','address','nested','empty-picker','workspace-list','wide-sidebar','reading','compact-viewer','favorites','file-order','by-date','by-size','history-start','managed-tabs','restored-sidebar','group-picker','settings-transfer','folder-tree','file-filter','filtered-view') {
+          foreach ($name in 'terminal','search','compact','themes','light','markdown','source','text','image','embedded','syntax','preferences','settings-preview','settings-startup','settings-keys','settings-light','connection','rename','commands','inline','find-text','found-table','found-log','actual-size','pinned','zoomed','pane-picker','recent-tabs','address','nested','empty-picker','workspace-list','wide-sidebar','reading','compact-viewer','favorites','file-order','by-date','by-size','history-start','managed-tabs','restored-sidebar','group-picker','settings-transfer','folder-tree','file-filter','filtered-view','diagnostic-line') {
             $bmp = [Drawing.Bitmap]::new((Resolve-Path "$name.bmp").Path)
             $bmp.Save("$PWD\$name.png", [Drawing.Imaging.ImageFormat]::Png)
             $bmp.Dispose()

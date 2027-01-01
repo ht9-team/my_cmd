@@ -28,31 +28,35 @@ struct Search {
     ~Search() { if (handle!=INVALID_HANDLE_VALUE) FindClose(handle); }
 };
 }
-bool isPicture(const fs::path& file) {
-    auto ext=extension(file);
+static bool pictureExtension(std::wstring_view ext) {
     for (auto s:{L".png",L".jpeg",L".jpg",L".gif",L".bmp",L".tif",L".tiff",L".ico",L".webp",L".jfif"})
         if (ext==s) return true;
     return false;
 }
 
-bool isMarkdown(const fs::path& file) {
-    auto ext=extension(file);
+bool isPicture(const fs::path& file) { return pictureExtension(extension(file)); }
+static bool markdownExtension(std::wstring_view ext) {
     return ext==L".md" || ext==L".markdown" || ext==L".mdown";
 }
-bool showFile(const FileItem& item,FileFilter filter) {
-    if (item.directory || filter==FileFilter::all) return true;
-    if (filter==FileFilter::picture) return isPicture(item.path);
-    if (filter==FileFilter::markdown) return isMarkdown(item.path);
+bool isMarkdown(const fs::path& file) { return markdownExtension(extension(file)); }
+FileFilter fileType(const FileItem& item) {
+    if (item.directory) return FileFilter::folders;
     auto ext=extension(item.path);
-    if (filter==FileFilter::text)
-        return ext==L".txt" || ext==L".log" || ext==L".csv" || ext==L".tsv" || ext==L".out";
-    if (filter!=FileFilter::code) return false;
+    if (pictureExtension(ext)) return FileFilter::picture;
+    if (markdownExtension(ext)) return FileFilter::markdown;
+    auto name=item.path.filename();
+    if (!_wcsicmp(name.c_str(),L"CMakeLists.txt") || !_wcsicmp(name.c_str(),L"Makefile"))
+        return FileFilter::code;
+    if (ext==L".txt" || ext==L".log" || ext==L".csv" || ext==L".tsv" || ext==L".out")
+        return FileFilter::text;
     for (auto type:{L".cpp",L".cc",L".cxx",L".c",L".h",L".hpp",L".cs",L".py",L".go",L".rs",L".rb",
          L".ts",L".js",L".tsx",L".jsx",L".html",L".css",L".sh",L".ps1",L".bat",L".cmd",L".java",
          L".ini",L".conf",L".toml",L".yaml",L".yml",L".xml",L".json",L".cmake",L".sql"})
-        if (ext==type) return true;
-    auto name=item.path.filename();
-    return !_wcsicmp(name.c_str(),L"CMakeLists.txt") || !_wcsicmp(name.c_str(),L"Makefile");
+        if (ext==type) return FileFilter::code;
+    return FileFilter::all;
+}
+bool showFile(const FileItem& item,FileFilter filter) {
+    return item.directory || filter==FileFilter::all || fileType(item)==filter;
 }
 int orderFiles(std::vector<FileItem>& items,FileOrder order,const fs::path& selected) {
     std::sort(items.begin(),items.end(),[order](const FileItem& a,const FileItem& b) {

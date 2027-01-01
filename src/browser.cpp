@@ -21,6 +21,7 @@ void Browser::resetPreview() {
     matches.clear();
     query.clear();
     seekHit=false;
+    focusLine=0;
     source=dragging=false;
     width=height=0;
     measured=extent=scroll=limit=panX=panY=0;
@@ -57,11 +58,38 @@ void Browser::format() {
     requestFile(0,!source);
 }
 void Browser::jump(size_t which) {
+    focusLine=0;
     currentHit=which;
     seekHit=true;
     hint=L"匹配 "+std::to_wstring(which+1)+L" / "+std::to_wstring(matches.size())+
         (matches.size()==10000?L"+":L"")+L"    F3 下一处    Shift+F3 上一处    Esc 清除";
 }
+bool Browser::canGoToLine() const {
+    return !loading && !document.blocks.empty() && document.blocks.front().kind==Block::text;
+}
+void Browser::goToLine() try {
+    if (!canGoToLine()) { hint=L"请先打开文本或切到 Markdown 源码"; return; }
+    auto stamp=revision;
+    auto prompt=L"输入本页行号，范围 1 – "+std::to_wstring(document.blocks.size());
+    auto chosen=showPicker(owner,*theme,L"转到行",prompt.c_str(),[&](std::wstring_view input,bool) {
+        PickerRows choices;
+        if (stamp!=revision || input.empty() || input.size()>9 || input.find_first_not_of(L"0123456789")!=input.npos)
+            return choices;
+        unsigned line=0;
+        for (auto c:input) line=line*10+unsigned(c-L'0');
+        if (line && line<=document.blocks.size()) {
+            const auto& text=document.blocks[line-1].cells.front().text;
+            choices.push_back({line,text.empty()?L"空行":text.substr(0,180),L"行 "+std::to_wstring(line),{}});
+        }
+        return choices;
+    },{},nullptr,L"跳转",9);
+    if (!open || stamp!=revision || !chosen || chosen>document.blocks.size()) return;
+    matches.clear();
+    focusLine=chosen;
+    seekHit=true;
+    hint=L"第 "+std::to_wstring(chosen)+L" 行    Ctrl+J 转到行    Esc 清除";
+} catch (const std::exception& e) { hint=wide(e.what()); }
+
 void Browser::locate(bool files) try {
     if (listing || (!files && loading)) return;
     if (!files && document.blocks.empty()) { hint=L"请先打开文本、源码或 Markdown"; return; }
@@ -143,7 +171,8 @@ Browser::Result Browser::key(HWND window,unsigned vk,bool ctrl,bool shift,bool a
         return contextMenu({LONG(body.x+24*scale),LONG(body.y+8*scale)});
     if (!listing && vk==VK_F6 && !ctrl && !alt) { toggleTree(); return Result::stay; }
     if (tree.open() && !listing && !alt && !ctrl && treeKey(vk)) return Result::stay;
-    if (vk==VK_ESCAPE && !matches.empty()) {
+    if (vk==VK_ESCAPE && (focusLine || !matches.empty())) {
+        focusLine=0;
         matches.clear();
         seekHit=false;
         hint.clear();
@@ -158,6 +187,7 @@ Browser::Result Browser::key(HWND window,unsigned vk,bool ctrl,bool shift,bool a
         else navigate(vk==VK_LEFT?Travel::back:Travel::forward);
         return Result::stay;
     }
+    if (ctrl && !alt && vk=='J') { goToLine(); return Result::stay; }
     if (ctrl && !alt && vk=='T') { chooseFilter(); return Result::stay; }
     if (ctrl && shift && vk==VK_RETURN) {
         if (tree.open() || (index>=0 && items[index].directory)) return Result::selectedTerminal;
@@ -216,7 +246,7 @@ const Rect* Browser::control(float x,float y) const {
     if (up.contains(x,y) && !folder.empty() && folder!=folder.root_path()) return &up;
     if (launch.contains(x,y) && !folder.empty()) return &launch;
     if (!folder.empty() && star.contains(x,y)) return &star;
-    for (auto rect:{&sortButton,&filterButton,&treeButton,&bookmarks,&address,&fileSearch,&textSearch,&mode,&minus,&plus})
+    for (auto rect:{&sortButton,&filterButton,&treeButton,&bookmarks,&address,&fileSearch,&textSearch,&lineButton,&mode,&minus,&plus})
         if (rect->contains(x,y)) return rect;
     return nullptr;
 }
@@ -266,6 +296,7 @@ Browser::Result Browser::mouse(HWND window,UINT msg,float x,float y) {
     else if (button==&address) location();
     else if (fileSearch.contains(x,y)) locate(true);
     else if (textSearch.contains(x,y)) locate(false);
+    else if (lineButton.contains(x,y)) goToLine();
     else if (up.contains(x,y)) parent();
     else if (tree.open() && hover>=0) {
         tree.cursor=hover;
@@ -382,11 +413,12 @@ void Browser::drawDocument(Renderer& r,const Settings& t) {
     float margin=(document.markdown && !source?28:12)*s;
     float w=std::min(900*s,std::max(40*s,body.w-margin*2));
     float left=body.x+(body.w-w)/2;
-    if (w!=measured && !matches.empty()) seekHit=true;
-    bool distant=seekHit && !matches.empty() && (w!=measured || matches[currentHit].block>=rows.size());
+    bool marked=focusLine || !matches.empty();
+    if (w!=measured && marked) seekHit=true;
+    TextHit hit=focusLine?TextHit{focusLine-1,0,0}:matches.empty()?TextHit{}:matches[currentHit];
+    bool distant=seekHit && marked && (w!=measured || hit.block>=rows.size());
     measure(r,w,distant?1e9f:scroll+body.h*1.5f);
-    if (seekHit && !matches.empty()) {
-        auto hit=matches[currentHit];
+    if (seekHit && marked) {
         if (hit.block>=rows.size()) InvalidateRect(owner,nullptr,FALSE);
         else {
             const auto& row=rows[hit.block];
@@ -439,8 +471,14 @@ void Browser::drawDocument(Renderer& r,const Settings& t) {
         if (b.kind==Block::heading && b.level<=2)
             r.fill({x,y+row.h+4*s,remaining,s},t.surface(16));
         if (b.quote) r.rounded({left,y,4*s,row.h},2*s,t.surface(35));
-        if (b.kind==Block::text)
-            r.code(std::to_wstring(b.level),{left,y,43*s,19*s},t.surface(50));
+        if (b.kind==Block::text) {
+            bool active=focusLine==unsigned(b.level);
+            if (active) {
+                r.fill({left-5*s,y,w+10*s,row.h},t.accent,0.15f);
+                r.fill({left-8*s,y,3*s,row.h},t.accent);
+            }
+            r.code(std::to_wstring(b.level),{left,y,43*s,19*s},active?t.accent:t.surface(50));
+        }
         if (!b.marker.empty()) r.strong(b.marker,{x-22*s,y,24*s,20*s},t.accent);
         if (code) r.rounded({x,y,remaining,row.h},7*s,t.surface(6));
         if (table) {
@@ -508,14 +546,20 @@ void Browser::draw(Renderer& r,Rect client,const Settings& t) {
     auto ink=t.foreground,muted=t.surface(67),line=t.surface(14),accent=t.accent;
     drawNavigation(r,t,top,bar,foot);
     auto name=selected.empty()?L"文件预览":selected.filename().wstring();
+    if (!loading && focusLine) name+=L"    ·    第 "+std::to_wstring(focusLine)+L" 行";
     bool controls=body.w>350*s && (document.markdown || image);
-    textSearch={};
+    textSearch=lineButton={};
     if (!loading && !document.blocks.empty()) {
         textSearch={w-(controls?163:41)*s,top+6*s,30*s,30*s};
         if (hovered==&textSearch) r.rounded(textSearch,6*s,line);
         r.icon(Icon::Search,textSearch,ink);
+        if (canGoToLine() && body.w>(controls?430:290)*s) {
+            lineButton={textSearch.x-71*s,top+7*s,63*s,28*s};
+            r.rounded(lineButton,5*s,t.surface(hovered==&lineButton?17:9));
+            r.text(L"转到行",{lineButton.x+11*s,lineButton.y,49*s,lineButton.h},ink);
+        }
     }
-    float available=body.w-(controls?180:30)*s-(textSearch.w?30*s:0);
+    float available=body.w-(controls?180:30)*s-(textSearch.w?30*s:0)-(lineButton.w?71*s:0);
     r.text(name,{body.x+18*s,top,available,bar},ink);
     r.fill({body.x,top+bar-s,body.w,s},line);
     mode=minus=plus={};

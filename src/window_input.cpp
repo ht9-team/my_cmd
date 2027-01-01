@@ -285,7 +285,7 @@ void Window::openLink(Pane& pane,const TerminalLink& link) try {
     if (!path.is_absolute()) path=pane.cwd()/path;
     path=path.lexically_normal();
     if (!path.is_absolute() || path.root_name().native().size()!=2) return notice(L"无法定位本地文件");
-    files(path);
+    files(path,false,link.line);
 } catch (const std::exception& e) { notice(wide(e.what())); }
 
 void Window::mouse(UINT msg,int x,int y,WPARAM flags) {

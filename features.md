@@ -10,8 +10,8 @@ implemented 表示实现已入库，验收结果以对应提交的 Windows CI �
 
 ### 分页设置和本地目录继承 · implemented
 - src/preferences.cpp 管理外观、启动与输入、快捷键三页的同一份草稿。保存时检查范围并定位错误字段，取消时丢弃草稿。src/dialog_style.cpp 为设置、连接、改名和各类查找窗口共用按钮、分栏列表、系统高对比度颜色和画刷管理。
-- src/appearance.cpp 使用独立的 Screen 和 Renderer 预览配色、字体、行高、边距和光标，不启动会话。src/settings.cpp 保留 TOML 自定义色，对原始 UTF-8 字节范围按倒序批量修改，再从临时文件重新读入并校验。
-- src/key_editor.cpp 筛选并编辑两组共 31 项字母按键。src/shortcuts.cpp 只在组内交换和检查冲突。src/main.cpp 可让加号和本地启动菜单继承当前目录，默认关闭，内置远程连接不传递目录。
+- src/appearance.cpp 使用独立的 Screen 和 Renderer 预览配色、ANSI 色条、字体、行高、边距和光标，不启动会话。缓存光标的两种画面，设置或 DPI 改变时重绘。src/settings.cpp 保留 TOML 自定义色，对原始 UTF-8 字节范围按倒序批量修改，再从临时文件重新读入并校验。
+- src/key_editor.cpp 筛选并编辑两组共 31 项字母按键。src/dialog_filter.cpp 复用选择器和按键页的上下键、翻页、全选和输入法组合处理。src/shortcuts.cpp 只在组内交换和检查冲突。src/main.cpp 可让加号和本地启动菜单继承当前目录，默认关闭，内置远程连接不传递目录。
 - tests/core_tests.cpp 覆盖新旧配置、范围、注释、分组冲突和字体回退。tests/gui_tests.cpp 在两个 Windows 运行器上检查独立预览、取消、跨页定位、重置、保存重开和新标签路径。真实桌面输入法、高对比度与混合 DPI 仍需实机检查。
 
 ### 命令入口、主题化查找和按需恢复 · implemented

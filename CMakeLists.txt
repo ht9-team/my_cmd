@@ -24,7 +24,7 @@ add_library(core STATIC src/commands.cpp src/shortcuts.cpp src/thumbnail.cpp src
 target_include_directories(core PUBLIC src)
 target_compile_options(core PRIVATE /W4)
 target_link_libraries(core PRIVATE toml md4c ktmw32 ole32 windowscodecs)
-add_executable(my_cmd WIN32 src/main.cpp src/menus.cpp src/picker.cpp src/dialog_style.cpp src/panes.cpp src/browser.cpp src/preview.cpp src/renderer.cpp src/connect.cpp src/preferences.cpp src/appearance.cpp src/key_editor.cpp src/chrome.cpp src/tools.cpp src/gallery.cpp src/clipboard.cpp src/app.rc)
+add_executable(my_cmd WIN32 src/main.cpp src/menus.cpp src/picker.cpp src/dialog_filter.cpp src/dialog_style.cpp src/panes.cpp src/browser.cpp src/preview.cpp src/renderer.cpp src/connect.cpp src/preferences.cpp src/appearance.cpp src/key_editor.cpp src/chrome.cpp src/tools.cpp src/gallery.cpp src/clipboard.cpp src/app.rc)
 target_include_directories(my_cmd PRIVATE third_party)
 target_link_libraries(my_cmd PRIVATE core putty_cli d2d1 dwrite dwmapi imm32 comdlg32 ole32 windowscodecs)
 target_compile_options(my_cmd PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/W4>")

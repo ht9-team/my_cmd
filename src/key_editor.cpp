@@ -21,6 +21,7 @@ void KeyEditor::init(HWND dlg) {
     dialog=dlg;
     list=GetDlgItem(dialog,IDC_BINDING);
     fitListRows(dlg,IDC_BINDING,9);
+    input.attach(dlg,IDC_KEYFILTER,IDC_BINDING,IDC_LETTER);
     SendDlgItemMessageW(dlg,IDC_KEYFILTER,EM_SETLIMITTEXT,128,0);
     auto combo=GetDlgItem(dlg,IDC_LETTER);
     SendMessageW(combo,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(L"禁用"));
@@ -56,6 +57,7 @@ void KeyEditor::details(std::wstring_view note) const {
 void KeyEditor::refresh(size_t preferred,std::wstring_view note) const {
     auto query=dialogText(dialog,IDC_KEYFILTER);
     int selectedRow=0,count=0;
+    int top=int(SendMessageW(list,LB_GETTOPINDEX,0,0));
     SendMessageW(list,LB_RESETCONTENT,0,0);
     for (size_t i=0;i<std::size(bindings);++i) {
         if (!matches(draft,i,query)) continue;
@@ -66,7 +68,10 @@ void KeyEditor::refresh(size_t preferred,std::wstring_view note) const {
         if (i==preferred) selectedRow=int(row);
         ++count;
     }
-    if (count) SendMessageW(list,LB_SETCURSEL,selectedRow,0);
+    if (count) {
+        if (top>0 && selectedRow>=top && selectedRow<top+9) SendMessageW(list,LB_SETTOPINDEX,top,0);
+        SendMessageW(list,LB_SETCURSEL,selectedRow,0);
+    }
     auto total=std::to_wstring(count)+L" / "+std::to_wstring(std::size(bindings));
     SetDlgItemTextW(dialog,IDC_KEY_COUNT,total.c_str());
     show();
@@ -87,6 +92,7 @@ void KeyEditor::assign(wchar_t letter) {
 bool KeyEditor::command(int id,int code) {
     if (id==IDC_KEYFILTER && code==EN_CHANGE) refresh(selected());
     else if (id==IDC_BINDING && code==LBN_SELCHANGE) details();
+    else if (id==IDC_BINDING && code==LBN_DBLCLK) SetFocus(GetDlgItem(dialog,IDC_LETTER));
     else if (id==IDC_LETTER && code==CBN_SELCHANGE) {
         auto n=SendDlgItemMessageW(dialog,IDC_LETTER,CB_GETCURSEL,0,0);
         if (n>=0 && n<=26) assign(n?wchar_t(L'A'+n-1):0);

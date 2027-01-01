@@ -1,10 +1,12 @@
 #pragma once
 #include "dialog_style.hpp"
+#include "dialog_filter.hpp"
 #include "shortcuts.hpp"
 
 class KeyEditor {
     HWND dialog=nullptr,list=nullptr;
     Shortcuts draft;
+    DialogFilter input;
     size_t selected() const;
     void details(std::wstring_view note={}) const;
     void refresh(size_t preferred,std::wstring_view note={}) const;

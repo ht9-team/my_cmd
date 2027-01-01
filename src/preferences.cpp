@@ -25,10 +25,15 @@ struct Options {
     DialogStyle style;
     Appearance look;
     KeyEditor keys;
-    int page=IDC_APPEARANCE;
+    int page=IDC_APPEARANCE,invalid=0;
     bool ready=false;
 
     explicit Options(const Settings& current):initial(current),look(current.custom),keys(current.keys) {}
+    void hint(HWND dlg) {
+        invalid=0;
+        SetDlgItemTextW(dlg,IDC_OPTIONS_INFO,page==IDC_APPEARANCE?L"预览仅显示草稿，保存后应用到当前窗口。":
+            page==IDC_STARTUP?L"启动时优先恢复会话，其次打开默认工作区。":L"↑ ↓ 选择    Page Up / Down 翻页    Enter 编辑字母");
+    }
     void select(HWND dlg,int next) {
         page=next;
         // Page labels mark the start of each group in the resource's tab order.
@@ -46,8 +51,7 @@ struct Options {
         if (page==IDC_KEYMAP) keys.show();
         if (page==IDC_APPEARANCE) look.update(dlg);
         else KillTimer(dlg,IDC_SAMPLE);
-        SetDlgItemTextW(dlg,IDC_OPTIONS_INFO,page==IDC_APPEARANCE?L"预览仅显示草稿，保存后应用到当前窗口。":
-            page==IDC_STARTUP?L"启动时优先恢复会话，其次打开默认工作区。":L"两个组合键分组可重复使用同一字母。");
+        hint(dlg);
         if (ready && page==IDC_KEYMAP) SetFocus(GetDlgItem(dlg,IDC_KEYFILTER));
         RedrawWindow(dlg,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN);
     }
@@ -75,6 +79,7 @@ struct Options {
             updated.history=optionNumber(dlg,IDC_HISTORY,0,20000,L"滚动历史范围为 0 到 20000 行");
         } catch (const InvalidField& e) {
             select(dlg,e.id==IDC_HISTORY?IDC_STARTUP:IDC_APPEARANCE);
+            invalid=e.id;
             SetDlgItemTextW(dlg,IDC_OPTIONS_INFO,e.message);
             SetFocus(GetDlgItem(dlg,e.id));
             MessageBeep(MB_ICONWARNING);
@@ -92,6 +97,8 @@ struct Options {
         EndDialog(dlg,IDOK);
     }
     bool command(HWND dlg,int id,int code) {
+        if (invalid && ((invalid==id && (code==EN_CHANGE || code==CBN_EDITCHANGE || code==CBN_SELCHANGE))
+                     || id==IDC_RESETLOOK)) hint(dlg);
         if (id>=IDC_APPEARANCE && id<=IDC_KEYMAP) select(dlg,id);
         else if (id==IDOK) save(dlg);
         else if (id==IDCANCEL) EndDialog(dlg,IDCANCEL);

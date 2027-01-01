@@ -3,6 +3,7 @@
 #include "dialogs.h"
 #include <algorithm>
 #include <stdexcept>
+#include <cmath>
 
 namespace {
 int CALLBACK addFont(const LOGFONTW* face,const TEXTMETRICW*,DWORD,LPARAM data) {
@@ -12,20 +13,6 @@ int CALLBACK addFont(const LOGFONTW* face,const TEXTMETRICW*,DWORD,LPARAM data) 
         SendMessageW(list,CB_ADDSTRING,0,name);
     return 1;
 }
-// A memory DC keeps Direct2D independent from the viewport used by WM_PRINT.
-struct Canvas {
-    HDC dc;
-    HBITMAP bitmap;
-    HGDIOBJ previous;
-    Canvas(HDC output,SIZE size):dc(CreateCompatibleDC(output)),
-        bitmap(CreateCompatibleBitmap(output,size.cx,size.cy)),
-        previous(dc && bitmap?SelectObject(dc,bitmap):nullptr) {}
-    ~Canvas() {
-        if (previous) SelectObject(dc,previous);
-        if (bitmap) DeleteObject(bitmap);
-        if (dc) DeleteDC(dc);
-    }
-};
 void feedSample(Screen& screen) {
     int rows=screen.lines(),cols=screen.columns();
     if (rows>=4) screen.feed(cols>=38?"\x1b[96mC:\\Projects\\my_cmd\x1b[0m> git status --short\r\n":"\x1b[96mC:\\src\x1b[0m> git status\r\n");
@@ -34,6 +21,24 @@ void feedSample(Screen& screen) {
     screen.feed(cols>=26?"\x1b[96mC:\\Projects\\my_cmd\x1b[0m> ":"\x1b[96mC:\\\x1b[0m> ");
 }
 }
+// A memory DC keeps Direct2D independent from the viewport used by WM_PRINT.
+struct Appearance::Frame {
+    SIZE extent;
+    HDC dc;
+    HBITMAP bitmap;
+    HGDIOBJ previous;
+    Frame(HDC output,SIZE size):extent(size),dc(CreateCompatibleDC(output)),
+        bitmap(CreateCompatibleBitmap(output,size.cx,size.cy)),
+        previous(dc && bitmap?SelectObject(dc,bitmap):nullptr) {}
+    ~Frame() {
+        if (previous) SelectObject(dc,previous);
+        if (bitmap) DeleteObject(bitmap);
+        if (dc) DeleteDC(dc);
+    }
+};
+Appearance::Appearance(const Theme& colors):custom(colors) {}
+Appearance::~Appearance()=default;
+
 int optionNumber(HWND dlg,int id,int minimum,int maximum,const wchar_t* message) {
     auto text=dialogText(dlg,id);
     if (text.empty() || text.size()>9 || text.find_first_not_of(L"0123456789")!=text.npos)
@@ -87,6 +92,7 @@ void Appearance::read(HWND dlg,Settings& settings) const {
     settings.padding=optionNumber(dlg,IDC_PADDING,0,40,L"内边距范围为 0 到 40");
 }
 void Appearance::update(HWND dlg) {
+    for (auto& frame:frames) frame.reset();
     blinkOff=false;
     KillTimer(dlg,IDC_SAMPLE);
     auto ms=GetCaretBlinkTime();
@@ -102,21 +108,43 @@ void Appearance::paint(HWND dlg,const DRAWITEMSTRUCT& item,HBRUSH background) {
     RECT box=item.rcItem;
     SIZE extent{box.right-box.left,box.bottom-box.top};
     if (extent.cx<1 || extent.cy<1) return;
+    // Both cursor phases are immutable until a setting, the DPI or the
+    // control size changes. Ordinary paints just copy the corresponding DC.
+    auto& cached=frames[blinkOff?1:0];
+    if (cached && cached->extent.cx==extent.cx && cached->extent.cy==extent.cy &&
+        BitBlt(item.hDC,box.left,box.top,extent.cx,extent.cy,cached->dc,0,0,SRCCOPY)) return;
     std::wstring hint;
     try {
         Settings draft;
         read(dlg,draft);
         renderer.configure(draft,GetDpiForWindow(dlg));
-        int cols=std::max(2,int((extent.cx-2*renderer.gutter)/renderer.cell));
-        int rows=std::max(1,int((extent.cy-2*renderer.gutter)/renderer.line));
+        auto px=[&](int n){return std::round(n*renderer.scale);};
+        const float w=float(extent.cx),h=float(extent.cy);
+        const bool swatches=h>=2*renderer.gutter+renderer.line+px(32);
+        const float areaHeight=h-(swatches?px(32):0);
+        int cols=std::max(2,int((w-2*renderer.gutter)/renderer.cell));
+        int rows=std::max(1,int((areaHeight-2*renderer.gutter)/renderer.line));
         Screen sample(cols,rows,0);
         feedSample(sample);
-        Canvas canvas(item.hDC,extent);
-        if (!canvas.previous) throw std::runtime_error("preview bitmap");
-        renderer.begin(nullptr,draft.background,canvas.dc,&extent);
-        renderer.paint(sample,{0,0,float(extent.cx),float(extent.cy)},draft,true,std::nullopt,false,blinkOff);
+        auto frame=std::make_unique<Frame>(item.hDC,extent);
+        if (!frame->previous) throw std::runtime_error("preview bitmap");
+        renderer.begin(nullptr,draft.background,frame->dc,&extent);
+        renderer.paint(sample,{0,0,w,areaHeight},draft,true,std::nullopt,false,blinkOff);
+        if (swatches) {
+            float left=px(12),step=(w-2*left)/16;
+            for (int i=0;i<16;++i) {
+                float x=std::round(left+i*step);
+                float end=std::round(left+(i+1)*step);
+                renderer.fill({x,h-px(24),end-x,px(12)},draft.ansi[i]);
+            }
+        }
+        auto edge=draft.surface(28);
+        for (auto rect:{Rect{0,0,w,1},Rect{0,h-1,w,1},Rect{0,0,1,h},Rect{w-1,0,1,h}})
+            renderer.fill(rect,edge);
         renderer.end(nullptr);
-        BitBlt(item.hDC,box.left,box.top,extent.cx,extent.cy,canvas.dc,0,0,SRCCOPY);
+        if (!BitBlt(item.hDC,box.left,box.top,extent.cx,extent.cy,frame->dc,0,0,SRCCOPY))
+            throw std::runtime_error("preview copy");
+        cached=std::move(frame);
         hint=L"终端预览    "+std::to_wstring(cols)+L" 列 × "+std::to_wstring(rows)+L" 行";
         if (renderer.fontFallback) hint+=L"    字体不可用，已回退到 Consolas";
     } catch (const InvalidField& e) {

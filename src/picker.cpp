@@ -1,6 +1,7 @@
 #include "picker.hpp"
 #include "dialogs.h"
 #include "dialog_style.hpp"
+#include "dialog_filter.hpp"
 #include <algorithm>
 #include <stdexcept>
 
@@ -12,8 +13,7 @@ struct Picker {
     bool* matchCase;
     Theme theme;
     unsigned limit;
-    WNDPROC original=nullptr;
-    bool composing=false;
+    DialogFilter input;
     PickerRows rows;
     DialogStyle style;
     void layout(HWND dlg) const {
@@ -66,39 +66,6 @@ struct Picker {
     }
 };
 
-bool navigation(WPARAM key) {
-    return key==VK_UP || key==VK_DOWN || key==VK_PRIOR || key==VK_NEXT;
-}
-LRESULT CALLBACK queryProc(HWND edit,UINT msg,WPARAM wp,LPARAM lp) {
-    auto dlg=GetParent(edit);
-    auto form=reinterpret_cast<Picker*>(GetWindowLongPtrW(dlg,DWLP_USER));
-    if (msg==WM_IME_STARTCOMPOSITION) form->composing=true;
-    if (msg==WM_IME_ENDCOMPOSITION) form->composing=false;
-    bool all=wp=='A' && (GetKeyState(VK_CONTROL)&0x8000);
-    if (msg==WM_GETDLGCODE && (navigation(wp) || wp==VK_RETURN || all)) return DLGC_WANTMESSAGE;
-    if (form->composing) return CallWindowProcW(form->original,edit,msg,wp,lp);
-    if (msg==WM_KEYDOWN && all) { SendMessageW(edit,EM_SETSEL,0,-1); return 0; }
-    if (msg==WM_CHAR && (wp==VK_RETURN || wp==1)) return 0;
-    if (msg==WM_KEYDOWN && wp==VK_RETURN) { PostMessageW(dlg,WM_COMMAND,IDOK,0); return 0; }
-    if (msg==WM_KEYDOWN && navigation(wp)) {
-        auto list=GetDlgItem(dlg,IDC_RESULTS);
-        int count=int(SendMessageW(list,LB_GETCOUNT,0,0));
-        if (count>0) {
-            int i=int(SendMessageW(list,LB_GETCURSEL,0,0));
-            if (wp==VK_UP || wp==VK_DOWN) i=(i+count+(wp==VK_DOWN?1:-1))%count;
-            else {
-                RECT area{};
-                GetClientRect(list,&area);
-                int page=std::max(1,int(area.bottom)/std::max(1,int(SendMessageW(list,LB_GETITEMHEIGHT,0,0))));
-                i=std::clamp(i+(wp==VK_NEXT?page:-page),0,count-1);
-            }
-            SendMessageW(list,LB_SETCURSEL,i,0);
-        }
-        return 0;
-    }
-    return CallWindowProcW(form->original,edit,msg,wp,lp);
-}
-
 INT_PTR CALLBACK pickerProc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp) try {
     if (msg==WM_INITDIALOG) {
         SetWindowLongPtrW(dlg,DWLP_USER,lp);
@@ -112,7 +79,7 @@ INT_PTR CALLBACK pickerProc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp) try {
         form->layout(dlg);
         auto edit=GetDlgItem(dlg,IDC_QUERY);
         SendMessageW(edit,EM_SETLIMITTEXT,form->limit,0);
-        form->original=reinterpret_cast<WNDPROC>(SetWindowLongPtrW(edit,GWLP_WNDPROC,reinterpret_cast<LONG_PTR>(queryProc)));
+        form->input.attach(dlg,IDC_QUERY,IDC_RESULTS);
         if (form->seed.empty()) form->filter(dlg);
         else {
             SetWindowTextW(edit,std::wstring(form->seed).c_str());
@@ -144,10 +111,6 @@ INT_PTR CALLBACK pickerProc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp) try {
             }
             return TRUE;
         }
-        case WM_DESTROY:
-            if (form->original)
-                SetWindowLongPtrW(GetDlgItem(dlg,IDC_QUERY),GWLP_WNDPROC,reinterpret_cast<LONG_PTR>(form->original));
-            return FALSE;
         case WM_COMMAND: break;
         default: return form->style.control(msg,wp,lp);
     }

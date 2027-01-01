@@ -1,5 +1,6 @@
 #pragma once
 #include "renderer.hpp"
+#include <memory>
 
 struct InvalidField {
     int id;
@@ -11,8 +12,11 @@ class Appearance {
     Renderer renderer;
     Theme custom;
     bool blinkOff=false;
+    struct Frame;
+    std::unique_ptr<Frame> frames[2];
 public:
-    explicit Appearance(const Theme& colors):custom(colors) {}
+    explicit Appearance(const Theme& colors);
+    ~Appearance();
     void init(HWND dlg,const Settings& settings);
     void populate(HWND dlg,const Settings& settings) const;
     void read(HWND dlg,Settings& settings) const;

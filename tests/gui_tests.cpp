@@ -315,6 +315,11 @@ static void checkPreferences(App& app) {
         SendDlgItemMessageW(dlg,IDC_THEME,CB_GETCOUNT,0,0)!=26 || current(IDC_THEME)!=0)
         throw std::runtime_error("Appearance page or theme choices");
     if (capture(dlg,"preferences.bmp",3,3)!=0x10151F) throw std::runtime_error("Dark settings background");
+    RECT sample{};
+    GetClientRect(GetDlgItem(dlg,IDC_SAMPLE),&sample);
+    POINT blue{sample.right*9/32,sample.bottom-MulDiv(18,GetDpiForWindow(dlg),96)};
+    MapWindowPoints(GetDlgItem(dlg,IDC_SAMPLE),dlg,&blue,1);
+    if (capture(dlg,nullptr,blue.x,blue.y)!=0x72A8F8) throw std::runtime_error("ANSI preview palette");
     select(IDC_THEME,24);
     set(IDC_FONTNAME,L"Consolas");
     set(IDC_LINEHEIGHT,L"150");
@@ -363,6 +368,17 @@ static void checkPreferences(App& app) {
     if (area.bottom!=9*SendDlgItemMessageW(dlg,IDC_BINDING,LB_GETITEMHEIGHT,0,0))
         throw std::runtime_error("Partial shortcut row");
     capture(dlg,"settings-keys.bmp");
+    auto navigate=[&](WPARAM key) { SendDlgItemMessageW(dlg,IDC_KEYFILTER,WM_KEYDOWN,key,1); };
+    navigate(VK_NEXT);
+    if (SendDlgItemMessageW(dlg,IDC_BINDING,LB_GETCURSEL,0,0)!=9 || current(IDC_LETTER)!='S'-'A'+1)
+        throw std::runtime_error("Shortcut page down did not sync the editor");
+    navigate(VK_PRIOR);
+    navigate(VK_DOWN);
+    if (current(IDC_LETTER)!='T'-'A'+1) throw std::runtime_error("Shortcut arrow selection");
+    navigate(VK_UP);
+    navigate(VK_RETURN);
+    if (!IsWindow(dlg) || current(IDC_LETTER)!='J'-'A'+1) throw std::runtime_error("Enter should edit a shortcut");
+    std::cout<<"ANSI preview palette and shortcut keyboard navigation OK"<<std::endl;
     set(IDC_KEYFILTER,L"not_an_action_123");
     if (count() || !show(IDC_KEY_EMPTY) || IsWindowEnabled(GetDlgItem(dlg,IDC_LETTER)))
         throw std::runtime_error("Shortcut empty feedback");

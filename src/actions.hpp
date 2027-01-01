@@ -7,5 +7,5 @@ enum Action : unsigned {
     ClearHistory, OpenSettings, ReloadSettings, ToggleFullscreen, ShowMenu, ShowThemes, CopyPicture, PasteImage, CopyLine, PasteLine,
     SaveAll, RestoreAll, RegisterShell, UnregisterShell, Browse, PickPreview, BrowseHere, RetryDirectory, ReopenTab, SaveWorkspace, OpenWorkspace, Preferences, CommandPalette,
     CopyHistory, SaveHistory, RenameTab, PinTab, DuplicateTab, SwitchPane, ZoomPane, CopyDirectory, TabHere,
-    RecentTabs, LaunchMenu, ProfileBase=2000
+    RecentTabs, LaunchMenu, FavoriteFolders, WorkspaceList, ProfileBase=2000
 };

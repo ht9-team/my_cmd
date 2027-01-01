@@ -1,4 +1,5 @@
 #include "preview.hpp"
+#include "locations.hpp"
 #include "settings.hpp"
 #include <wincodec.h>
 #include <wrl/client.h>
@@ -108,38 +109,10 @@ struct PreviewLoader::State {
     std::optional<PreviewRequest> pending;
     std::optional<PreviewResult> completed;
     Cache cache;
-    void scan(const PreviewRequest& req,PreviewResult& out,size_t ticket) {
-        auto path=fs::absolute(req.path).lexically_normal();
-        if (path!=path.root_path() && !path.has_filename()) path=path.parent_path();
-        bool directory=fs::is_directory(path);
-        if (!directory && !fs::is_regular_file(path)) throw std::runtime_error("文件不存在或无法访问");
-        out.folder=directory?path:path.parent_path();
-        auto& items=out.items;
-        for (auto& entry:fs::directory_iterator(out.folder)) {
-            if (sequence!=ticket) return;
-            std::error_code ec;
-            bool dir=entry.is_directory(ec);
-            if (ec || (!dir && !entry.is_regular_file(ec))) continue;
-            items.push_back({entry.path(),dir});
-            if (items.size()==20000) break;
-        }
-        std::sort(items.begin(),items.end(),[](const auto& a,const auto& b) {
-            if (a.directory!=b.directory) return a.directory>b.directory;
-            return _wcsicmp(a.path.c_str(),b.path.c_str())<0;
-        });
-        auto focus=directory?req.focus:path;
-        if (focus.empty()) focus=out.folder/L"README.md";
-        for (int i=0;i<int(items.size());++i)
-            if (!_wcsicmp(focus.c_str(),items[i].path.c_str())) { out.index=i; break; }
-        if (!directory && out.index<0) {
-            out.index=int(items.size());
-            items.push_back({path,false});
-        }
-    }
     void read(const PreviewRequest& req,PreviewResult& out,size_t ticket) {
         auto& path=req.path;
         auto bytes=fs::file_size(path);
-        out.info=bytes<1024?std::to_wstring(bytes)+L" B":std::to_wstring((bytes+1023)/1024)+L" KB";
+        out.info=fileSizeText(bytes);
         if (isPicture(path)) {
             out.image=cache.get(path,32*1024*1024);
             out.info=std::to_wstring(out.image->width)+L" × "+std::to_wstring(out.image->height)+L" px    ·    "+out.info;
@@ -178,8 +151,11 @@ struct PreviewLoader::State {
             PreviewResult out;
             out.listing=req.kind==PreviewRequest::list;
             try {
-                if (out.listing) scan(req,out,ticket);
-                else read(req,out,ticket);
+                if (out.listing) {
+                    out.contents=listFolder(req.path,req.focus,req.order,sequence,ticket);
+                    try { out.favorite=containsLocation(favoriteFolders(),out.contents.folder); }
+                    catch (const std::exception&) { /* Bookmarks must not prevent directory navigation. */ }
+                } else read(req,out,ticket);
             } catch (const std::exception& e) {
                 out.error=out.listing?L"访问失败，请检查路径或权限":wide(e.what());
             }

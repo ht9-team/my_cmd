@@ -17,6 +17,7 @@
 #include "renderer.hpp"
 #include "session.hpp"
 #include "workspace.hpp"
+#include "workspace_ui.hpp"
 #include "tools.hpp"
 #include "resources.hpp"
 #include <windowsx.h>
@@ -38,7 +39,6 @@ std::wstring systemExe(const wchar_t* name) {
 std::wstring defaultCmd() {
     return systemExe(L"cmd.exe")+LR"( /D /K start "" /B /WAIT "%MY_CMD_EXE%" --init-cmd)";
 }
-constexpr UINT SaveWindowMessage=WM_APP+2;
 std::wstring powerShell(bool modern,std::wstring exe={},bool noProfile=false) {
     // FileSystem provider locations in PowerShell do not normally update the Win32 working directory.
     if (exe.empty()) exe=modern?L"pwsh.exe":systemExe(L"WindowsPowerShell\\v1.0\\powershell.exe");
@@ -64,41 +64,7 @@ std::wstring interactiveShell(const std::wstring& command) {
     return powerShell(kind==ShellKind::pwsh,path.has_parent_path()?L"\""+path.wstring()+L"\"":L"",clean);
 }
 
-constexpr wchar_t ClassName[] = L"MyCmdWindow";
 bool pressed(int key) { return (GetKeyState(key)&0x8000)!=0; }
-
-struct Totals { size_t saved=0,failed=0; };
-Totals saveOpenWindows() {
-    Totals totals;
-    EnumWindows([](HWND window,LPARAM data)->BOOL {
-        wchar_t name[80]{};
-        if (GetClassNameW(window,name,80) && std::wstring_view(name)==ClassName) {
-            auto& results=*reinterpret_cast<Totals*>(data);
-            DWORD_PTR value=0;
-            if (SendMessageTimeoutW(window,SaveWindowMessage,0,0,SMTO_ABORTIFHUNG,2000,&value) && value)
-                ++results.saved;
-            else ++results.failed;
-        }
-        return TRUE;
-    },reinterpret_cast<LPARAM>(&totals));
-    return totals;
-}
-void captureBundle(const std::filesystem::path& path,bool overwrite) {
-    auto totals=saveOpenWindows();
-    if (totals.failed) throw std::runtime_error("部分窗口未保存，请重试");
-    exportBundle(std::filesystem::absolute(path),totals.saved,overwrite);
-}
-std::filesystem::path fileArgument(std::wstring name) {
-    if (name.size()>=2 && name.front()==L'"' && name.back()==L'"') name=name.substr(1,name.size()-2);
-    if (name.empty() || name.find(L'"')!=name.npos) throw std::runtime_error("请选择工作区文件");
-    return std::filesystem::absolute(name);
-}
-bool anotherWindow(HWND current) {
-    HWND other=nullptr;
-    while ((other=FindWindowExW(nullptr,other,ClassName,nullptr))!=nullptr)
-        if (other!=current) return true;
-    return false;
-}
 
 class Window {
     Settings settings;
@@ -504,29 +470,6 @@ class Window {
     void saveAll() {
         auto totals=saveOpenWindows();
         notice(L"已保存 "+std::to_wstring(totals.saved)+L" 个窗口"+(totals.failed?L"  ·  有窗口未保存":L""));
-    }
-    void workspaceDialog(bool save) {
-        auto folder=workspaceFolder();
-        std::wstring name(32768,0);
-        OPENFILENAMEW dialog{sizeof(dialog)};
-        dialog.hwndOwner=hwnd;
-        dialog.lpstrFile=name.data();
-        dialog.nMaxFile=DWORD(name.size());
-        dialog.lpstrFilter=L"My Cmd 工作区 (*.toml)\0*.toml\0";
-        dialog.lpstrDefExt=L"toml";
-        dialog.lpstrInitialDir=folder.c_str();
-        dialog.lpstrTitle=save?L"将全部窗口另存为工作区":L"在新窗口中打开工作区";
-        dialog.Flags=OFN_EXPLORER|OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST|
-            (save?OFN_OVERWRITEPROMPT:OFN_FILEMUSTEXIST);
-        if (!(save?GetSaveFileNameW(&dialog):GetOpenFileNameW(&dialog))) return;
-        if (save) {
-            captureBundle(name.c_str(),true);
-            notice(L"已将全部窗口保存到工作区");
-        } else {
-            auto windows=readBundle(name.c_str());
-            launchBundle(name.c_str(),0,windows.size());
-            notice(L"正在打开工作区，共 "+std::to_wstring(windows.size())+L" 个窗口");
-        }
     }
     Tree rebuild(const std::vector<SavedNode>& nodes,size_t& i,Pane*& selected,bool& fallback) {
         const auto& item=nodes.at(i++);
@@ -960,8 +903,17 @@ class Window {
             case PickPreview: files(active().cwd(),true); break;
             case BrowseHere: browserAction(Browser::Result::terminal); break;
             case SaveAll: saveAll(); break;
-            case SaveWorkspace: workspaceDialog(true); break;
-            case OpenWorkspace: workspaceDialog(false); break;
+            case WorkspaceList: case SaveWorkspace: case OpenWorkspace: {
+                auto message=workspaceAction(hwnd,id,settings);
+                if (IsWindow(hwnd) && !message.empty()) notice(message);
+                break;
+            }
+            case FavoriteFolders: {
+                auto currentFolder=active().remote?std::filesystem::path{}:active().cwd();
+                auto path=chooseFavorite(hwnd,settings,currentFolder);
+                if (IsWindow(hwnd) && !path.empty() && !tabs.empty()) files(path);
+                break;
+            }
             case RecentTabs: case ReopenTab: case DuplicateTab: restoreTab(id); break;
             case RenameTab: renameTab(); break;
             case PinTab: togglePinned(); break;
@@ -1380,7 +1332,8 @@ class Window {
                 GetCursorPos(&pos);
                 ScreenToClient(hwnd,&pos);
                 if (browser.open) {
-                    SetCursor(LoadCursorW(nullptr,browser.clickable(float(pos.x),float(pos.y))?IDC_HAND:IDC_ARROW));
+                    float x=float(pos.x),y=float(pos.y);
+                    SetCursor(LoadCursorW(nullptr,browser.resizingAt(x,y)?IDC_SIZEWE:browser.clickable(x,y)?IDC_HAND:IDC_ARROW));
                     return TRUE;
                 }
                 if (gallery.open) {

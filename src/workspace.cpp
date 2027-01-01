@@ -1,4 +1,5 @@
 #include "resources.hpp"
+#include "locations.hpp"
 #include "workspace.hpp"
 #include "settings.hpp"
 #include "remote.hpp"
@@ -22,7 +23,6 @@ std::wstring cleanTabName(std::wstring text) {
     return text;
 }
 namespace {
-fs::path localRoot();
 std::string serialize(const Snapshot& state) {
     auto b=state.normal;
     toml::table data{{"version",1},{"current",state.current},{"maximized",state.maximized},
@@ -223,12 +223,6 @@ void Workspace::discard() {
 
 namespace {
 constexpr size_t MaxBundle=8*1024*1024,MaxWindows=32;
-fs::path localRoot() {
-    wchar_t local[32768]{};
-    auto n=GetEnvironmentVariableW(L"LOCALAPPDATA",local,32768);
-    if (!n || n>=32768) throw std::runtime_error("无法获取本机用户目录");
-    return fs::path(local)/L"MyCmd";
-}
 std::vector<Snapshot> parseBundle(const toml::table& data) {
     auto list=data["windows"].as_array();
     if (data["workspace_version"].value_or(0)!=1 || !list || list->empty() || list->size()>MaxWindows)

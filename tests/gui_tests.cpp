@@ -863,6 +863,43 @@ static void checkWorkspace(const wchar_t* exe) {
     fs::copy_file(exe,configured);
     std::ofstream(root/L"settings.toml",std::ios::binary)<<"default_workspace = '开发 工作区.toml'\n";
     openSet(configured.c_str(),L"");
+    {
+        auto dir=root/L"MyCmd"/L"Workspaces";
+        fs::create_directories(dir);
+        fs::copy_file(named,dir/L"日常 构建.toml");
+        fs::copy_file(named,dir/L"代码审阅.toml");
+        std::ofstream(dir/L"other.txt")<<"ignored";
+        App original;
+        original.launch(configured.c_str(),L"--new");
+        original.type(L"title OriginalWindow");
+        original.wait([&]{return original.caption().find(L"OriginalWindow")!=std::wstring::npos;},"Original project ready");
+        auto dlg=actionDialog(original,WorkspaceList,IDC_QUERY);
+        if (SendDlgItemMessageW(dlg,IDC_RESULTS,LB_GETCOUNT,0,0)!=4)
+            throw std::runtime_error("Workspace folder, default and browse action");
+        capture(dlg,"workspace-list.bmp");
+        SendDlgItemMessageW(dlg,IDC_QUERY,WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"构建 日常"));
+        if (SendDlgItemMessageW(dlg,IDC_RESULTS,LB_GETCOUNT,0,0)!=1)
+            throw std::runtime_error("Workspace name filter");
+        PostMessageW(dlg,WM_COMMAND,IDOK,0);
+        original.wait([&]{twoWindows(); return windows.size()==3;},"Workspace picker opens independent windows");
+        if (original.caption().find(L"OriginalWindow")==std::wstring::npos) throw std::runtime_error("Changed original terminal");
+        int split=0;
+        for (auto h:windows) {
+            App view;
+            view.window=h;
+            if (view.caption().find(L"开发分屏")!=std::wstring::npos) {
+                ++split;
+                view.send(WM_COMMAND,CloseTab);
+            }
+            view.send(WM_COMMAND,CloseTab);
+        }
+        original.window=nullptr;
+        if (split!=1 || WaitForSingleObject(original.pi.hProcess,5000)!=WAIT_OBJECT_0)
+            throw std::runtime_error("Workspace picker layout");
+        for (int i=0;i<100 && !fs::is_empty(sessions);++i) Sleep(50);
+        if (!fs::is_empty(sessions)) throw std::runtime_error("Workspace picker session cleanup");
+        std::cout<<"Workspace picker, default, filtering and original terminal retention OK\n";
+    }
     std::cout<<"Two-window export, existing-file protection, explicit and default workspace OK\n";
     {
         auto missing=root/L"removed";
@@ -965,6 +1002,9 @@ static void checkWorkspace(const wchar_t* exe) {
 
 static void checkViewer(const wchar_t* exe) {
     namespace fs=std::filesystem;
+    auto userRoot=fs::absolute(L"build")/("viewer-profile-"+std::to_string(GetCurrentProcessId()));
+    fs::create_directories(userRoot);
+    if (!SetEnvironmentVariableW(L"LOCALAPPDATA",userRoot.c_str())) throw std::runtime_error("Viewer profile");
     auto dir=fs::absolute(L"build/Workspace");
     fs::create_directories(dir/L"docs");
     fs::create_directories(dir/L"src");
@@ -1043,6 +1083,75 @@ static void checkViewer(const wchar_t* exe) {
     auto travel=[&](WORD button) {app.send(WM_XBUTTONDOWN,MAKEWPARAM(0,button));};
     ready(L"README.md");
     capture(app.window,"markdown.bmp");
+    RECT client{};
+    GetClientRect(app.window,&client);
+    auto dpi=int(GetDpiForWindow(app.window));
+    auto px=[&](int n){return MulDiv(n,dpi,96);};
+    auto point=[&](int x,int y){return MAKELPARAM(x,px(y));};
+    auto click=[&](int x,int y) {
+        PostMessageW(app.window,WM_LBUTTONDOWN,MK_LBUTTON,point(x,y));
+        PostMessageW(app.window,WM_LBUTTONUP,0,point(x,y));
+    };
+    auto picker=[&](const char* what) {
+        HWND dlg=nullptr;
+        app.wait([&]{
+            dlg=GetWindow(app.window,GW_ENABLEDPOPUP);
+            return dlg && dlg!=app.window && IsWindowVisible(dlg) && GetDlgItem(dlg,IDC_QUERY);
+        },what);
+        return dlg;
+    };
+    auto confirm=[&](HWND dlg,const wchar_t* query) {
+        SendDlgItemMessageW(dlg,IDC_QUERY,WM_SETTEXT,0,reinterpret_cast<LPARAM>(query));
+        if (SendDlgItemMessageW(dlg,IDC_RESULTS,LB_GETCOUNT,0,0)!=1)
+            throw std::runtime_error("Expected one filtered navigation target");
+        PostMessageW(dlg,WM_COMMAND,IDOK,0);
+        app.wait([&]{return !IsWindow(dlg);},"Confirm navigation picker");
+    };
+    auto sortBy=[&](const wchar_t* query,bool screenshot=false) {
+        click(px(65),71);
+        auto dlg=picker("Open file sort picker");
+        if (SendDlgItemMessageW(dlg,IDC_RESULTS,LB_GETCOUNT,0,0)!=6) throw std::runtime_error("Missing sort order");
+        if (screenshot) capture(dlg,"file-order.bmp");
+        confirm(dlg,query);
+    };
+    int side=int(std::clamp(client.right*0.24f,214.f*dpi/96,300.f*dpi/96)+0.5f);
+    int originalColor=capture(app.window,nullptr,3,px(97));
+    int dragX=side+px(96);
+    auto sidePixel=[&] { return capture(app.window,nullptr,side+px(50),px(97)); };
+    if (sidePixel()==originalColor) throw std::runtime_error("Initial sidebar boundary");
+    app.send(WM_LBUTTONDOWN,MK_LBUTTON,point(side,210));
+    app.send(WM_MOUSEMOVE,MK_LBUTTON,point(dragX,210));
+    app.send(WM_LBUTTONUP,0,point(dragX,210));
+    if (sidePixel()!=originalColor) throw std::runtime_error("Drag file sidebar");
+    capture(app.window,"wide-sidebar.bmp");
+    app.send(WM_LBUTTONDBLCLK,MK_LBUTTON,point(dragX,210));
+    app.send(WM_LBUTTONUP,0,point(dragX,210));
+    if (sidePixel()==originalColor) throw std::runtime_error("Double click restores sidebar width");
+    press(VK_F9);
+    if (capture(app.window,"reading.bmp",3,px(97))==originalColor) throw std::runtime_error("Hide sidebar");
+    click(px(21),25);
+    app.wait([&]{return capture(app.window,nullptr,3,px(97))==originalColor;},"Show sidebar by toolbar");
+    MoveWindow(app.window,10,10,418,475,TRUE);
+    capture(app.window,"compact-viewer.bmp");
+    MoveWindow(app.window,5,5,1020,750,TRUE);
+    capture(app.window,nullptr);
+    click(client.right-px(374),25);
+    auto favorites=userRoot/L"MyCmd"/L"Favorites.toml";
+    app.wait([&]{return fs::is_regular_file(favorites);},"Bookmark saved from address bar");
+    {
+        App other;
+        other.launch(exe,L"--new");
+        auto dlg=actionDialog(other,FavoriteFolders,IDC_QUERY);
+        capture(dlg,"favorites.bmp");
+        confirm(dlg,L"build workspace");
+        other.wait([&]{return other.caption().find(L"README.md")!=std::wstring::npos;},
+                   "Open favorite from another process");
+    }
+    sortBy(L"modified newest",true);
+    ready(L"README.md");
+    capture(app.window,"by-date.bmp");
+    sortBy(L"name asc");
+    std::cout<<"Resizable and collapsible file sidebar, sort picker and shared favorites OK\n";
     press(VK_END);
     capture(app.window,"embedded.bmp");
     press(VK_HOME);
@@ -1060,6 +1169,10 @@ static void checkViewer(const wchar_t* exe) {
     press(VK_F4);
     ready(L"源码");
     capture(app.window,"source.bmp");
+    sortBy(L"name desc");
+    ready(L"源码");
+    sortBy(L"name asc");
+    ready(L"源码");
     location(dir.c_str(),true);
     ready(L"源码");
     location(L"docs/说明 页面.txt");
@@ -1090,6 +1203,16 @@ static void checkViewer(const wchar_t* exe) {
     press('1');
     ready(L"100%");
     capture(app.window,"actual-size.bmp");
+    sortBy(L"size largest");
+    ready(L"100%");
+    capture(app.window,"by-size.bmp");
+    press(VK_UP);
+    ready(L"trace.log [1/");
+    press(VK_DOWN);
+    ready(L"themes.png");
+    sortBy(L"name asc");
+    press('1');
+    ready(L"100%");
     press('0');
     if (app.caption().find(L"100%")!=std::wstring::npos) throw std::runtime_error("Reset image zoom");
     press(VK_DOWN);
@@ -1103,6 +1226,10 @@ static void checkViewer(const wchar_t* exe) {
     press(VK_F8);
     ready(L"trace.log [2/");
     if (app.caption().find(L"匹配")!=std::wstring::npos) throw std::runtime_error("Stale page match");
+    sortBy(L"size smallest");
+    ready(L"trace.log [2/");
+    sortBy(L"name asc");
+    ready(L"trace.log [2/");
     press(VK_F5);
     ready(L"trace.log [2/");
     location(L"docs/说明 页面.txt");
@@ -1127,6 +1254,15 @@ static void checkViewer(const wchar_t* exe) {
     app.send(WM_COMMAND,Copy);
     if (!copiedPicture(app.window,false)) throw std::runtime_error("Cached image clipboard");
     std::cout<<"Rapid selection, paged Unicode log and cached bitmap OK\n";
+    click(client.right-px(306),25);
+    confirm(picker("Choose favorite manager"),L"移除收藏");
+    confirm(picker("Choose saved entry to remove"),L"build workspace");
+    app.wait([&] {
+        std::ifstream in(favorites);
+        std::string text(std::istreambuf_iterator<char>(in),{});
+        return !text.empty() && text.find("Workspace")==text.npos && fs::is_regular_file(dir/L"README.md");
+    },"Removing a favorite preserves the actual directory");
+    std::cout<<"Six file orders preserve Markdown source, image zoom and log page OK\n";
     app.send(WM_COMMAND,BrowseHere);
     app.wait([&]{return app.caption().find(L"[2/2]")!=std::wstring::npos;},"Folder to new tab");
     app.type(L"echo here>browse-here.txt");

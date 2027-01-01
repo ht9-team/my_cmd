@@ -17,6 +17,16 @@ class Browser {
     Visit visit() const { return {folder,selected,requestedPage,source}; }
     void navigate(Travel move);
     void location();
+    void chooseOrder();
+    void favorites(bool toggle);
+    void drawNavigation(Renderer& r,const Settings& settings,float top,float bar,float foot);
+    void drawSidebar(Renderer& r,const Settings& settings,float top,float bar);
+    std::wstring statusText() const;
+    void toggleSidebar();
+    FileOrder order=FileOrder::name;
+    bool truncated=false,favorite=false,hidden=false,resizing=false;
+    float preferredWidth=0;
+    Rect sidebarButton,divider,sortButton,star,bookmarks;
     bool loading=false,listing=false;
     uintmax_t requestedPage=0,pageCount=1;
     std::map<size_t,Picture> illustrations;
@@ -75,9 +85,10 @@ public:
     void draw(Renderer& r,Rect client,const Settings& t);
     Result key(HWND window,unsigned vk,bool ctrl,bool shift,bool alt=false);
     bool clickable(float x,float y) const;
+    bool resizingAt(float x,float y) const { return resizing || divider.contains(x,y); }
     void leave() { hovered=nullptr; hover=-1; }
     Result mouse(HWND window,UINT msg,float x,float y);
     void wheel(float x,float y,int steps,bool ctrl);
-    void release() { dragging=false; }
+    void release() { dragging=resizing=false; }
     void dismiss();
 };

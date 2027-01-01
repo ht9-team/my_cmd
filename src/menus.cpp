@@ -56,8 +56,8 @@ HMENU createMenu(Popup kind,const Settings& settings,const CommandState& state) 
         edit.separator();
         edit.add(ClearHistory,L"清除滚动历史");
         root.submenu(L"编辑与历史",edit);
-        add(root,{Browse,PickPreview,SearchBuffer,0,ShowThemes,ToggleFullscreen,0,Preferences,OpenSettings,ReloadSettings});
-        add(system,{SaveWorkspace,OpenWorkspace,0,SaveAll,RestoreAll,RetryDirectory});
+        add(root,{Browse,FavoriteFolders,PickPreview,SearchBuffer,0,ShowThemes,ToggleFullscreen,0,Preferences,OpenSettings,ReloadSettings});
+        add(system,{WorkspaceList,SaveWorkspace,OpenWorkspace,0,SaveAll,RestoreAll,RetryDirectory});
         system.separator();
         auto status=integrationStatus();
         system.add(RegisterShell,status==Integration::partial?L"修复系统注册":L"注册右键菜单和运行命令");

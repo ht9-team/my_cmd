@@ -134,6 +134,26 @@ void Renderer::icon(Icon glyph,Rect rect,uint32_t color) {
                                      brush.Get(),1.45f*s);
     };
     switch (glyph) {
+    case Icon::Sidebar:
+        box(-8,-6,16,12);
+        stroke(-2,-6,-2,6);
+        stroke(-6,-2,-4,-2);
+        stroke(-6,1,-4,1);
+        break;
+    case Icon::Sort:
+        stroke(-7,-5,2,-5); stroke(-7,0,-1,0); stroke(-7,5,-4,5);
+        stroke(5,-5,5,6); stroke(2,3,5,6); stroke(5,6,8,3);
+        break;
+    case Icon::Star: {
+        constexpr float vertices[][2]={{0,-8},{2.4f,-2.6f},{8,-2},{4,2},{5,7},{0,4.5f},
+                                       {-5,7},{-4,2},{-8,-2},{-2.4f,-2.6f},{0,-8}};
+        for (int i=0;i<10;++i) stroke(vertices[i][0],vertices[i][1],vertices[i+1][0],vertices[i+1][1]);
+        break;
+    }
+    case Icon::Bookmarks:
+        stroke(-6,-7,6,-7); stroke(-6,-7,-6,7); stroke(6,-7,6,7);
+        stroke(-6,7,0,3); stroke(0,3,6,7); stroke(-3,-3,3,-3); stroke(-3,0,1,0);
+        break;
     case Icon::Terminal: stroke(-6,-5,-1,0); stroke(-1,0,-6,5); stroke(0,5,7,5); break;
     case Icon::Link: box(-7,-6,14,10); stroke(0,4,0,7); stroke(-4,7,4,7); break;
     case Icon::Plus: stroke(0,-6,0,6); stroke(-6,0,6,0); break;

@@ -1,5 +1,6 @@
 #pragma once
 #include "document.hpp"
+#include "file_list.hpp"
 #include <windows.h>
 #include <memory>
 #include <map>
@@ -11,18 +12,16 @@ struct Raster {
     std::vector<BYTE> pixels;
 };
 using Picture=std::shared_ptr<const Raster>;
-struct FileItem { std::filesystem::path path; bool directory; };
 struct PreviewRequest {
     enum Kind { list, file, clear } kind;
     std::filesystem::path path,focus;
     uintmax_t page=0;
     bool source=false,refresh=false;
+    FileOrder order=FileOrder::name;
 };
 struct PreviewResult {
-    bool listing=false;
-    std::filesystem::path folder;
-    std::vector<FileItem> items;
-    int index=-1;
+    bool listing=false,favorite=false;
+    FolderContents contents;
     Document document;
     Picture image;
     std::map<size_t,Picture> illustrations;

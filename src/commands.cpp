@@ -5,6 +5,8 @@ std::vector<Command> commands(const Settings& settings,const CommandState& state
     std::vector<Command> out;
     for (const auto& b:bindings)
         out.push_back({b.action,b.title,b.group,settings.keys.label(b.action,L""),wide(b.key)+L" "+b.aliases});
+    out.push_back({FavoriteFolders,L"收藏目录",L"文件",L"",L"favorite folders bookmarks"});
+    out.push_back({WorkspaceList,L"工作区列表",L"会话",L"",L"workspace list switch projects"});
     out.push_back({TabHere,L"在当前目录新建标签",L"标签",L"",L"tab here directory",!state.remote});
     out.push_back({Preferences,L"图形设置",L"设置",L"Ctrl+,",L"preferences settings"});
     out.push_back({OpenSettings,L"编辑 settings.toml",L"设置",L"Ctrl+Shift+,",L"config"});

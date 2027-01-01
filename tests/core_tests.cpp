@@ -1,6 +1,8 @@
 #include "screen.hpp"
 #include "menus.hpp"
 #include "navigation.hpp"
+#include "locations.hpp"
+#include "file_list.hpp"
 #include <set>
 #include "renderer.hpp"
 #include "thumbnail.hpp"
@@ -71,6 +73,9 @@ static void commandCatalog() {
     DestroyMenu(launch);
     auto popup=createMenu(Popup::main,settings,state);
     CHECK(GetMenuItemCount(popup)<20);
+    CHECK(ids.contains(FavoriteFolders) && ids.contains(WorkspaceList));
+    CHECK(GetMenuState(popup,FavoriteFolders,MF_BYCOMMAND)==MF_ENABLED);
+    CHECK(GetMenuState(GetSubMenu(popup,GetMenuItemCount(popup)-1),WorkspaceList,MF_BYCOMMAND)==MF_ENABLED);
     CHECK(GetSubMenu(popup,3) && GetSubMenu(popup,4) && GetSubMenu(popup,5));
     CHECK((GetMenuState(GetSubMenu(popup,4),CopyDirectory,MF_BYCOMMAND)&MF_GRAYED)!=0);
     CHECK(GetMenuState(GetSubMenu(popup,4),RecentTabs,MF_BYCOMMAND)==MF_ENABLED);
@@ -468,10 +473,75 @@ static void paging(const std::filesystem::path& path) {
     CHECK(code.blocks.at(1).cells.at(0).spans.at(1).style==Span::literal);
     std::filesystem::remove(path);
 }
+static void directoryViews(const std::filesystem::path& root) {
+    namespace fs=std::filesystem;
+    auto dir=root/L"浏览 目录";
+    fs::create_directories(dir/L"src");
+    auto a=dir/L"alpha.txt",b=dir/L"beta.txt",c=dir/L"README.md";
+    std::ofstream(a,std::ios::binary)<<"abcd";
+    std::ofstream(b,std::ios::binary)<<"123456789";
+    std::ofstream(c,std::ios::binary)<<"1234";
+    std::atomic_size_t epoch=4;
+    auto listing=listFolder(dir,{},FileOrder::name,epoch,4);
+    auto& items=listing.items;
+    CHECK(items.size()==4 && items.front().directory && listing.index==3 && !listing.truncated);
+    CHECK(items[1].path==a && items[1].bytes==4 && items[1].modified!=0 && !modifiedText(items[1].modified).empty());
+    CHECK(listFolder(dir,{},FileOrder::name,epoch,3).items.empty());
+    CHECK(listFolder(dir/L"src",{},FileOrder::name,epoch,4).index==-1);
+    auto chosen=listFolder(a,{},FileOrder::reverseName,epoch,4);
+    CHECK(chosen.index==3 && chosen.items[3].path==a);
+    CHECK(orderFiles(items,FileOrder::largest,c)==3 && items[1].path==b && items[2].path==a);
+    CHECK(orderFiles(items,FileOrder::smallest,b)==3 && items[1].path==a);
+    items[1].modified=700;
+    items[2].modified=800;
+    items[3].modified=600;
+    CHECK(orderFiles(items,FileOrder::newest,b)==3 && items[1].path==c && items.front().directory);
+    CHECK(orderFiles(items,FileOrder::oldest,c)==3 && items[1].path==b && items.front().directory);
+    CHECK(orderFiles(items,FileOrder::name,dir/L"BETA.txt")==2);
+    CHECK(orderFiles(items,FileOrder::name,dir/L"gone")==-1);
+    CHECK(fileSizeText(0)==L"0 B" && fileSizeText(1024)==L"1.0 KiB" && fileSizeText(1ull<<40)==L"1.0 TiB");
+    CHECK(modifiedText(0).empty());
+
+    CHECK(favoriteFolders().empty());
+    setFavorite(dir/L"src",true);
+    setFavorite(dir/L"SRC",true);
+    setFavorite(dir/L"src"/L"..",true);
+    auto folders=favoriteFolders();
+    CHECK(folders.size()==2 && folders[0]==dir && folders[1]==dir/L"src");
+    HANDLE busy=CreateFileW((localRoot()/L"Favorites.lock").c_str(),GENERIC_WRITE,0,nullptr,
+                            CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
+    CHECK(busy!=INVALID_HANDLE_VALUE);
+    bool failed=false;
+    try { setFavorite(dir,false); } catch (const std::exception&) { failed=true; }
+    CloseHandle(busy);
+    CHECK(failed && favoriteFolders()==folders);
+    fs::remove(dir/L"src");
+    setFavorite(dir/L"src",false);
+    setFavorite(dir/L"src",false);
+    CHECK(favoriteFolders()==Locations{dir} && fs::exists(a));
+    setFavorite(dir,false);
+    CHECK(favoriteFolders().empty() && fs::is_directory(dir));
+    auto file=localRoot()/L"Favorites.toml";
+    std::ofstream(file,std::ios::binary)<<"version = 1\nfolders = ['relative']\n";
+    auto before=fs::file_size(file);
+    failed=false;
+    try { setFavorite(dir,true); } catch (const std::exception&) { failed=true; }
+    CHECK(failed && fs::file_size(file)==before);
+    fs::remove(file);
+    auto managed=workspaceFolder();
+    std::ofstream(managed/L"example.TOML")<<"test";
+    std::ofstream(managed/L"ignore.txt")<<"test";
+    auto paths=namedWorkspaces(managed/L"example.TOML");
+    CHECK(paths.size()==1 && paths.front()==managed/L"example.TOML");
+    paths=namedWorkspaces(root/L"external.toml");
+    CHECK(paths.size()==2 && paths.front()==root/L"external.toml" && paths.back()==managed/L"example.TOML");
+    std::cout<<"Directory metadata, six sort orders, favorites locking and workspace discovery OK\n";
+}
 static void snapshots(const std::filesystem::path& root) {
     namespace fs=std::filesystem;
     CHECK(fs::create_directory(root));
     CHECK(SetEnvironmentVariableW(L"LOCALAPPDATA",root.c_str()));
+    directoryViews(root);
     Snapshot state;
     {
         Workspace ws;

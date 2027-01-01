@@ -24,6 +24,13 @@ struct Settings : Theme {
     CursorShape cursorShape=CursorShape::bar;
     bool cursorBlink=false,colorEmoji=true;
 };
+struct SettingsFile {
+    std::string bytes;
+    Settings values;
+};
+SettingsFile readSettingsFile(const std::filesystem::path& source,const std::filesystem::path& destination);
+void installSettingsFile(const std::filesystem::path& destination,std::string_view bytes);
+void exportSettingsFile(const std::filesystem::path& path,const std::filesystem::path& destination);
 void saveTheme(const std::filesystem::path& path,const Theme& theme);
 Settings loadSettings(const std::filesystem::path& path);
 std::wstring wide(std::string_view text);

@@ -42,6 +42,8 @@ std::string serialize(const Snapshot& state) {
         }
         toml::table t;
         if (!tab.options.name.empty()) t.insert("name",utf8(tab.options.name));
+        if (!tab.options.group.empty()) t.insert("group",utf8(tab.options.group));
+        if (tab.options.color) t.insert("color",int(tab.options.color));
         if (tab.options.pinned) t.insert("pinned",true);
         if (tab.options.zoomed && tab.nodes.size()>1) t.insert("zoomed",true);
         t.insert("nodes",std::move(nodes));
@@ -71,6 +73,9 @@ Snapshot parseSnapshot(const toml::table& data) {
         if (!nodes || nodes->empty() || nodes->size()>2*MaxPerTab-1) invalid();
         auto& saved=result.tabs.emplace_back();
         saved.options.name=cleanTabName(wide(entry["name"].value_or(std::string{})));
+        saved.options.group=cleanTabName(wide(entry["group"].value_or(std::string{})));
+        auto color=entry["color"].value_or(0);
+        if (color>0 && size_t(color)<std::size(tabColors)) saved.options.color=unsigned(color);
         saved.options.pinned=entry["pinned"].value_or(false);
         saved.options.zoomed=nodes->size()>1 && entry["zoomed"].value_or(false);
         int needed=1;

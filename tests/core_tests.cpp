@@ -1,5 +1,6 @@
 #include "browser_layout.hpp"
 #include "screen.hpp"
+#include "terminal_links.hpp"
 #include "menus.hpp"
 #include "navigation.hpp"
 #include "locations.hpp"
@@ -101,7 +102,8 @@ static void commandCatalog() {
     CHECK(GetMenuState(GetSubMenu(terminal,10),ResetDividers,MF_BYCOMMAND)==MF_ENABLED);
     DestroyMenu(terminal);
     auto group=createMenu(Popup::tab,settings,state);
-    auto arrange=GetSubMenu(group,5);
+    CHECK(GetMenuState(group,NextInGroup,MF_BYCOMMAND)&MF_GRAYED);
+    auto arrange=GetSubMenu(group,6);
     CHECK(arrange && GetMenuState(arrange,MoveTabRight,MF_BYCOMMAND)==MF_ENABLED);
     CHECK(GetMenuState(arrange,MoveTabLeft,MF_BYCOMMAND)&MF_GRAYED);
     CHECK(GetMenuStringW(arrange,CloseOthers,label,128,MF_BYCOMMAND)>0);
@@ -135,6 +137,71 @@ static void navigation() {
     CHECK(!trail.target(Travel::forward) && trail.target(Travel::back)->page==9);
     std::cout<<"Bounded folder trail, refresh, page state and forward branching OK\n";
 }
+static void linksAndFilters() {
+    Screen web(12,5,25);
+    web.feed("中文 (https://example.org/a(b)?q=3).");
+    auto url=terminalLink(web,{2,1},false);
+    CHECK(url && url->web && url->text==L"https://example.org/a(b)?q=3");
+    CHECK(url->first.x==6 && url->first.y==0 && url->last.y==2);
+    CHECK(!terminalLink(web,{4,0},true));
+    web.feed("\r\n\r\n\r\n");
+    auto clipped=terminalLink(web,{2,0},false);
+    CHECK(clipped && clipped->text==url->text && clipped->first.y==-1);
+    web.scrollView(web.historySize());
+    CHECK(terminalLink(web,{2,1},false)==url);
+    Screen files(80,6,0);
+    files.feed("\"C:\\项目 目录\\read me.md\"  src/main.cpp:42:7\r\n..\\src\\win.cpp(18,2): error");
+    auto path=terminalLink(files,{5,0},true);
+    CHECK(path && !path->web && path->text==L"C:\\项目 目录\\read me.md");
+    CHECK(terminalLink(files,{9,0},true)==path && !terminalLink(files,{5,0},false));
+    auto relative=terminalLink(files,{27,0},true);
+    CHECK(relative && relative->text==L"src/main.cpp");
+    auto diagnostic=terminalLink(files,{3,1},true);
+    CHECK(diagnostic && diagnostic->text==L"..\\src\\win.cpp");
+    for (auto token:{"file:///C:/x.exe","ftp://example.org","https://","http://user@host/",
+                    "javascript:hello","\\\\server\\folder\\test.txt","C:drive.txt","abc.txt:stream"}) {
+        Screen bad(80,2,0);
+        bad.feed(token);
+        CHECK(!terminalLink(bad,{2,0},true));
+    }
+    files.mouseMode=1000;
+    CHECK(!terminalLink(files,{5,0},true));
+    CHECK(showFile({L"hello.JPG"},FileFilter::picture) && !showFile({L"hello.jpg"},FileFilter::text));
+    CHECK(showFile({L"指南.MDOWN"},FileFilter::markdown) && showFile({L"test.LOG"},FileFilter::text));
+    CHECK(showFile({L"src.cpp"},FileFilter::code) && showFile({L"settings.TOML"},FileFilter::code));
+    CHECK(showFile({L"test",true},FileFilter::picture) && !showFile({L"test"},FileFilter::folders));
+    std::cout<<"Wrapped URL, wide quoted path, diagnostic locations, remote guard and file filters OK\n";
+}
+
+static void configTransfer(const std::filesystem::path& path) {
+    namespace fs=std::filesystem;
+    auto copy=path; copy+=L".copy";
+    auto backup=path; backup+=L".bak";
+    std::string original="# 注释\r\nfont_size = 19\r\n";
+    std::ofstream(path,std::ios::binary)<<original;
+    exportSettingsFile(path,copy);
+    auto pending=readSettingsFile(copy,path);
+    CHECK(pending.bytes==original && pending.values.size==19);
+    std::ofstream(copy,std::ios::binary)<<"shell = 'changed'";
+    std::ofstream(path,std::ios::binary)<<"font_size = 22";
+    installSettingsFile(path,pending.bytes);
+    CHECK(loadSettings(path).size==19 && loadSettings(backup).size==22);
+    for (auto invalid:{"font_size = 9","[[windows]]","key_new_tab = 'J'","wrong = 42","theme = ["}) {
+        bool rejected=false;
+        try { installSettingsFile(path,invalid); } catch (const std::exception&) { rejected=true; }
+        CHECK(rejected && loadSettings(path).size==19 && loadSettings(backup).size==22);
+    }
+    installSettingsFile(path,readSettingsFile(backup,path).bytes);
+    CHECK(loadSettings(path).size==22 && readSettingsFile(backup,path).bytes==original);
+    bool rejected=false;
+    try { exportSettingsFile(path,backup); } catch (const std::exception&) { rejected=true; }
+    CHECK(rejected);
+    fs::remove(path);
+    fs::remove(copy);
+    fs::remove(backup);
+    std::cout<<"Settings export, import, rejection and backup restore OK\n";
+}
+
 static void parser() {
     Screen s(12,4,10);
     std::string input="A中文e\xcc\x81😀\x1b]2;测试\x1b\\";
@@ -630,7 +697,7 @@ static void snapshots(const std::filesystem::path& root) {
         CHECK(ws.begin(false,{},state));
         auto& tab=state.tabs.emplace_back();
         tab.nodes.emplace_back().directory=root;
-        tab.options={L"开发 \"一\" 🚀",true,false};
+        tab.options={L"开发 \"一\" 🚀",true,false,L"集成测试",4};
         CHECK(cleanTabName(L"  调试\r\n窗口  ")==L"调试窗口");
         CHECK(cleanTabName(std::wstring(MaxTabName-1,L'x')+L"🚀").size()==MaxTabName-1);
         CHECK(cleanTabName(L"   ").empty());
@@ -640,6 +707,7 @@ static void snapshots(const std::filesystem::path& root) {
         auto saved=readBundle(bundle);
         CHECK(saved.size()==1 && saved[0].tabs.at(0).nodes.at(0).directory==root);
         CHECK(saved[0].tabs[0].options.name==tab.options.name && saved[0].tabs[0].options.pinned);
+        CHECK(saved[0].tabs[0].options.group==L"集成测试" && saved[0].tabs[0].options.color==4);
         // No new keys are required for older session records. Normalize a
         // hand-edited order without moving focus to an unrelated tab.
         auto mixed=[&](int current) {
@@ -842,6 +910,8 @@ int wmain(int argc,wchar_t** argv) {
         std::filesystem::remove(path);
         CHECK(rejected);
         commandCatalog();
+        configTransfer(path);
+        linksAndFilters();
         navigation();
         connections(path);
         colorSchemes(path);

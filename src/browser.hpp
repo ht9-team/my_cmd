@@ -2,6 +2,7 @@
 #include "renderer.hpp"
 #include "browser_layout.hpp"
 #include "preview.hpp"
+#include "folder_tree.hpp"
 #include "navigation.hpp"
 #include <wincodec.h>
 #include <optional>
@@ -19,6 +20,17 @@ class Browser {
     void navigate(Travel move);
     void location();
     void chooseOrder();
+    void chooseFilter();
+    void applyFilter(FileFilter next);
+    void toggleTree();
+    bool treeKey(unsigned vk);
+    void drawTree(Renderer& renderer,const Settings& settings);
+    FolderTree tree;
+    FileFilter filter=FileFilter::all;
+    std::vector<FileItem> excluded;
+    Rect filterButton,treeButton;
+    int rowCount() const { return tree.open()?int(tree.nodes.size()):int(items.size()); }
+    int firstRow() const { return tree.open()?tree.first:first; }
     void favorites(bool toggle);
     void drawNavigation(Renderer& r,const Settings& settings,float top,float bar,float foot);
     void drawSidebar(Renderer& r,const Settings& settings,float top,float bar);
@@ -77,9 +89,10 @@ class Browser {
     void step(int by);
     void copy(HWND window,bool path);
 public:
-    enum class Result { unchanged,stay,exit,terminal,pick };
+    enum class Result { unchanged,stay,exit,terminal,selectedTerminal,pick };
     bool open=false;
     const Path& directory() const { return folder; }
+    const Path& selectedFolder() const { return tree.open()?tree.current():selected; }
     void attach(HWND hwnd,const Settings& settings);
     void browse(const Path& path,const Path& focus={},bool refresh=false);
     void receive();

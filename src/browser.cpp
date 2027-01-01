@@ -69,6 +69,7 @@ void Browser::locate(bool files) try {
     // file or folder was replaced while the dialog was open.
     auto stamp=revision;
     if (files) {
+        tree.clear();
         auto id=showPicker(owner,*theme,L"定位文件",L"按名称筛选当前目录，显示前 200 项",
             [&](std::wstring_view keyword,bool) {
                 PickerRows choices;
@@ -122,7 +123,7 @@ void Browser::locate(bool files) try {
 } catch (const std::exception& e) { hint=wide(e.what()); }
 void Browser::copy(HWND window,bool path) try {
     if (path) {
-        if (!clipboard::writeText(window,(selected.empty()?folder:selected).wstring())) throw std::runtime_error("无法复制路径");
+        if (!clipboard::writeText(window,(tree.open()?tree.current():selected.empty()?folder:selected).wstring())) throw std::runtime_error("无法复制路径");
         hint=L"已复制路径";
     } else if (image) {
         Ptr<IWICImagingFactory> factory;
@@ -140,6 +141,8 @@ void Browser::copy(HWND window,bool path) try {
 Browser::Result Browser::key(HWND window,unsigned vk,bool ctrl,bool shift,bool alt) {
     if (vk==VK_F10 && shift && !ctrl && !alt)
         return contextMenu({LONG(body.x+24*scale),LONG(body.y+8*scale)});
+    if (!listing && vk==VK_F6 && !ctrl && !alt) { toggleTree(); return Result::stay; }
+    if (tree.open() && !listing && !alt && !ctrl && treeKey(vk)) return Result::stay;
     if (vk==VK_ESCAPE && !matches.empty()) {
         matches.clear();
         seekHit=false;
@@ -153,6 +156,12 @@ Browser::Result Browser::key(HWND window,unsigned vk,bool ctrl,bool shift,bool a
     if (alt && !ctrl && (vk==VK_LEFT || vk==VK_RIGHT || vk==VK_UP)) {
         if (vk==VK_UP) parent();
         else navigate(vk==VK_LEFT?Travel::back:Travel::forward);
+        return Result::stay;
+    }
+    if (ctrl && !alt && vk=='T') { chooseFilter(); return Result::stay; }
+    if (ctrl && shift && vk==VK_RETURN) {
+        if (tree.open() || (index>=0 && items[index].directory)) return Result::selectedTerminal;
+        hint=L"请先在左侧选中一个目录";
         return Result::stay;
     }
     if (ctrl && vk=='S') { chooseOrder(); return Result::stay; }
@@ -207,13 +216,13 @@ const Rect* Browser::control(float x,float y) const {
     if (up.contains(x,y) && !folder.empty() && folder!=folder.root_path()) return &up;
     if (launch.contains(x,y) && !folder.empty()) return &launch;
     if (!folder.empty() && star.contains(x,y)) return &star;
-    for (auto rect:{&sortButton,&bookmarks,&address,&fileSearch,&textSearch,&mode,&minus,&plus})
+    for (auto rect:{&sortButton,&filterButton,&treeButton,&bookmarks,&address,&fileSearch,&textSearch,&mode,&minus,&plus})
         if (rect->contains(x,y)) return rect;
     return nullptr;
 }
 bool Browser::clickable(float x,float y) const {
     return control(x,y) || (!listing && list.contains(x,y) &&
-        first+int((y-list.y)/(32*scale))<int(items.size()));
+        firstRow()+int((y-list.y)/(32*scale))<rowCount());
 }
 Browser::Result Browser::mouse(HWND window,UINT msg,float x,float y) {
     if (resizing && (msg==WM_MOUSEMOVE || msg==WM_LBUTTONUP)) {
@@ -226,8 +235,8 @@ Browser::Result Browser::mouse(HWND window,UINT msg,float x,float y) {
         return Result::stay;
     }
     if (msg==WM_RBUTTONDOWN && !dragging && !resizing) return contextMenu({LONG(x),LONG(y)});
-    auto hit=list.contains(x,y)?first+int((y-list.y)/(32*scale)):-1;
-    int next=hit>=int(items.size())?-1:hit;
+    auto hit=list.contains(x,y)?firstRow()+int((y-list.y)/(32*scale)):-1;
+    int next=hit>=rowCount()?-1:hit;
     auto button=control(x,y);
     if (msg==WM_MOUSEMOVE && !dragging && hover==next && hovered==button) return Result::unchanged;
     hovered=button;
@@ -248,7 +257,9 @@ Browser::Result Browser::mouse(HWND window,UINT msg,float x,float y) {
     if (choose.contains(x,y)) return Result::pick;
     if (listing) return Result::unchanged;
     if (!folder.empty() && launch.contains(x,y)) return Result::terminal;
-    if (button==&sortButton) chooseOrder();
+    if (button==&treeButton) toggleTree();
+    else if (button==&filterButton) chooseFilter();
+    else if (button==&sortButton) chooseOrder();
     else if (button==&star || button==&bookmarks) favorites(button==&star);
     else if (button==&back) navigate(Travel::back);
     else if (button==&forward) navigate(Travel::forward);
@@ -256,6 +267,12 @@ Browser::Result Browser::mouse(HWND window,UINT msg,float x,float y) {
     else if (fileSearch.contains(x,y)) locate(true);
     else if (textSearch.contains(x,y)) locate(false);
     else if (up.contains(x,y)) parent();
+    else if (tree.open() && hover>=0) {
+        tree.cursor=hover;
+        auto indent=std::min(tree.nodes[hover].depth*14*scale,std::max(0.f,list.w-106*scale));
+        if (x<indent+32*scale) { if (msg==WM_LBUTTONDOWN) treeKey(VK_SPACE); }
+        else if (msg==WM_LBUTTONDBLCLK) treeKey(VK_RETURN);
+    }
     else if (hover>=0) {
         if (msg==WM_LBUTTONDBLCLK && items[hover].directory) browse(items[hover].path);
         else if (hover!=index) select(hover);
@@ -270,7 +287,8 @@ Browser::Result Browser::mouse(HWND window,UINT msg,float x,float y) {
 }
 void Browser::wheel(float x,float y,int steps,bool ctrl) {
     if (x<list.w && !ctrl) {
-        first=std::clamp(first-3*steps,0,std::max(0,int(items.size())-visible));
+        auto& top=tree.open()?tree.first:first;
+        top=std::clamp(top-3*steps,0,std::max(0,rowCount()-visible));
         hover=-1;
     }
     else if (image) {
@@ -504,9 +522,9 @@ void Browser::draw(Renderer& r,Rect client,const Settings& t) {
     r.target->PushAxisAlignedClip(body.bounds(),D2D1_ANTIALIAS_MODE_ALIASED);
     try {
         if (loading) r.text(L"正在加载…",{body.x+24*s,body.y+24*s,body.w-48*s,40*s},muted);
-        else if (!error.empty() || index<0 || items[index].directory || (!image && document.blocks.empty())) {
-            auto message=!error.empty()?error:index<0?(items.empty()?L"此目录为空":view.hidden?L"按 F9 展开文件列表":L"选择左侧文件查看内容"):
-                items[index].directory?L"双击或按 Enter 进入文件夹":L"空文件";
+        else if (!error.empty() || (!image && document.blocks.empty())) {
+            auto message=!error.empty()?error:selected.empty()?(!excluded.empty()?L"没有选中文件，Ctrl+T 更改筛选":items.empty()?L"此目录为空":view.hidden?L"按 F9 展开文件列表":L"选择左侧文件查看内容"):
+                index>=0 && items[index].directory?L"双击或按 Enter 进入文件夹":L"空文件";
             r.icon(Icon::Folder,{body.x+20*s,body.y+24*s,32*s,34*s},accent);
             r.text(message,{body.x+57*s,body.y+24*s,body.w-70*s,34*s},muted);
         } else if (image) drawImage(r,t);
@@ -533,7 +551,7 @@ void Browser::draw(Renderer& r,Rect client,const Settings& t) {
     auto status=statusText();
     r.text(status,{16*s,h-foot,(narrow?w-24*s:w-376*s),foot},muted);
     if (!narrow) {
-        auto keys=pageCount>1?L"Ctrl+F 查找本页    F7 / F8 翻页    Ctrl+C 复制本页":
+        auto keys=tree.open()?L"空格 展开或折叠    Ctrl+Shift+Enter 在此新建终端":pageCount>1?L"Ctrl+F 查找本页    F7 / F8 翻页    Ctrl+C 复制本页":
                   image?L"滚轮缩放    1 原始尺寸    0 适应窗口    Ctrl+C 复制":
                         L"Ctrl+P 定位文件    Ctrl+F 查找    Esc 返回终端";
         r.text(keys,{w-338*s,h-foot,326*s,foot},muted);

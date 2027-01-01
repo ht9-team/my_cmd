@@ -13,6 +13,7 @@ struct TabManager {
     bool togglePinned();
     void describe(CommandState& state) const;
     std::optional<size_t> previous() const;
+    std::optional<size_t> nextInGroup() const;
     bool moveOne(bool right);
     void rename(HWND owner,const Settings& settings);
     void remove(size_t index,bool remember);

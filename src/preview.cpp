@@ -16,11 +16,6 @@
 namespace fs=std::filesystem;
 namespace {
 using Microsoft::WRL::ComPtr;
-std::wstring extension(const fs::path& path) {
-    auto ext=path.extension().wstring();
-    for (auto& c:ext) c=wchar_t(std::towlower(c));
-    return ext;
-}
 void check(HRESULT hr) {
     if (FAILED(hr)) throw std::runtime_error("无法解码图片或格式不受支持");
 }
@@ -91,14 +86,7 @@ fs::path localImage(const fs::path& folder,const Block& block) {
     return file;
 }
 }
-bool isPicture(const fs::path& file) {
-    auto ext=extension(file);
-    for (auto s:{L".png",L".jpeg",L".jpg",L".gif",L".bmp",L".tif",L".tiff",L".ico",L".webp",L".jfif"})
-        if (ext==s) return true;
-    return false;
-}
-
-// A window owns one worker with one replaceable request and one completed result.
+// Each loader owns one worker with one replaceable request and one completed result.
 // No HWND message owns memory. The worker never touches a Browser or a UI COM object.
 struct PreviewLoader::State {
     std::mutex mutex;
@@ -118,9 +106,8 @@ struct PreviewLoader::State {
             out.info=std::to_wstring(out.image->width)+L" × "+std::to_wstring(out.image->height)+L" px    ·    "+out.info;
             return;
         }
-        auto ext=extension(path);
         auto& doc=out.document;
-        doc=Document::read(path,ext==L".md" || ext==L".markdown" || ext==L".mdown",req.page,req.source);
+        doc=Document::read(path,isMarkdown(path),req.page,req.source);
         out.info=doc.encoding+L"    ·    "+out.info;
         if (doc.pages>1) out.info=L"第 "+std::to_wstring(doc.page+1)+L" / "+std::to_wstring(doc.pages)+L" 页    ·    "+out.info;
         size_t remaining=16*1024*1024;

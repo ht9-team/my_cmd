@@ -31,7 +31,7 @@ inline constexpr Binding bindings[]={
     {Paste,"paste",L"粘贴文字或图片",L'V',L"剪贴板"},
     {SwitchPane,"switch_pane",L"查找标签和窗格",L'F',L"窗格",true,L"switch tab pane directory"},
     {ZoomPane,"zoom_pane",L"放大当前窗格",L'Z',L"窗格",true,L"zoom restore pane"},
-    {RenameTab,"rename_tab",L"重命名标签",L'N',L"标签",true,L"rename tab"},
+    {RenameTab,"rename_tab",L"重命名、分组与颜色",L'N',L"标签",true,L"重命名标签 rename tab group color"},
     {PinTab,"pin_tab",L"固定到左侧",L'P',L"标签",true,L"pin unpin tab 固定标签"},
     {DuplicateTab,"duplicate_tab",L"复制标签布局",L'D',L"标签",true,L"duplicate tab layout"},
     {ReopenTab,"reopen_tab",L"恢复上次关闭的标签",L'T',L"标签",true,L"reopen tab"},

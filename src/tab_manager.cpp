@@ -51,6 +51,14 @@ std::optional<size_t> TabManager::previous() const {
         if (i!=current && tabs[i].visited && (!best || tabs[i].visited>tabs[*best].visited)) best=i;
     return best;
 }
+std::optional<size_t> TabManager::nextInGroup() const {
+    const auto& group=tabs[current].options.group;
+    if (!group.empty()) for (size_t n=1;n<tabs.size();++n) {
+        auto i=(current+n)%tabs.size();
+        if (tabs[i].options.group==group) return i;
+    }
+    return {};
+}
 void TabManager::moveCurrent(size_t to) {
     auto begin=tabs.begin();
     if (current<to) std::rotate(begin+current,begin+current+1,begin+to+1);
@@ -79,6 +87,7 @@ void TabManager::describe(CommandState& state) const {
     state.zoomed=tab.options.zoomed;
     state.split=!tab.root->pane;
     state.closed=!closed.empty();
+    state.sameGroup=nextInGroup().has_value();
     state.previous=previous().has_value();
     state.moveLeft=canMove(false);
     state.moveRight=canMove(true);
@@ -89,10 +98,17 @@ void TabManager::describe(CommandState& state) const {
 }
 void TabManager::rename(HWND owner,const Settings& settings) {
     auto id=tabs[current].focus->id;
-    auto name=editTabName(owner,settings,tabs[current].options.name);
+    std::vector<std::wstring> groups;
+    for (const auto& tab:tabs) {
+        const auto& group=tab.options.group;
+        if (!group.empty() && std::find(groups.begin(),groups.end(),group)==groups.end()) groups.push_back(group);
+    }
+    auto name=editTabName(owner,settings,tabs[current].options,groups);
     if (!name || !IsWindow(owner)) return;
     for (auto& tab:tabs) if (tab.root->findPane(id)) {
-        tab.options.name=std::move(*name);
+        tab.options.name=std::move(name->name);
+        tab.options.group=std::move(name->group);
+        tab.options.color=name->color;
         return;
     }
 }

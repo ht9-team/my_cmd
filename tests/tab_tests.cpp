@@ -119,11 +119,29 @@ void checkTabManagement(const wchar_t* exe) {
     expect(L"HISTORY_TEST",L"");
     std::cout<<"Pointer-directed scrolling, independent fractional wheel deltas and split focus OK\n";
 
+    auto mark=[&](unsigned color,bool reuse) {
+        PostMessageW(app.window,WM_COMMAND,RenameTab,0);
+        HWND dlg=nullptr;
+        app.wait([&] {
+            dlg=GetWindow(app.window,GW_ENABLEDPOPUP);
+            return dlg && dlg!=app.window && IsWindowVisible(dlg) && GetDlgItem(dlg,IDC_TAB_GROUP);
+        },"Tab group editor");
+        if (reuse) {
+            if (SendDlgItemMessageW(dlg,IDC_TAB_GROUP,CB_SETCURSEL,0,0)!=0)
+                throw std::runtime_error("Group autocomplete");
+        } else SendDlgItemMessageW(dlg,IDC_TAB_GROUP,WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"发布组"));
+        if (SendDlgItemMessageW(dlg,IDC_TAB_COLOR,CB_SETCURSEL,color,0)!=color)
+            throw std::runtime_error("Tab marker");
+        PostMessageW(dlg,WM_COMMAND,IDOK,0);
+        app.wait([&]{return !IsWindow(dlg) && app.caption().find(L"[发布组]")!=std::wstring::npos;},"Save tab group");
+    };
     nameTab(app,L"项目主页");
+    mark(2,false);
     command(PinTab);
     auto add=[&](const wchar_t* name) { command(NewTab); nameTab(app,name); };
     add(L"编译任务");
     add(L"运行日志");
+    mark(7,true);
     add(L"临时窗口");
     command(PreviousTab);
     expect(L"运行日志",L"[3/4]");
@@ -140,6 +158,14 @@ void checkTabManagement(const wchar_t* exe) {
     PostMessageW(picker,WM_COMMAND,IDOK,0);
     app.wait([&]{return !IsWindow(picker);},"Keep current tab on Enter");
     expect(L"运行日志",L"[3/4]");
+    command(NextInGroup);
+    expect(L"项目主页",L"[1/4]");
+    command(NextInGroup);
+    expect(L"运行日志",L"[3/4]");
+    picker=filterPanes(app,L"发布组 紫色",1);
+    capture(picker,"group-picker.bmp");
+    PostMessageW(picker,WM_COMMAND,IDCANCEL,0);
+    app.wait([&]{return !IsWindow(picker);},"Group and color filter");
     capture(app.window,"managed-tabs.bmp");
     close(CloseOthers,false);
     expect(L"运行日志",L"[3/4]");
@@ -163,5 +189,13 @@ void checkTabManagement(const wchar_t* exe) {
     command(CloseTab);
     expect(L"项目主页",L"HISTORY_TEST");
     if (!contains(L"LAST_VISIBLE_LINE")) throw std::runtime_error("Pinned session state was lost");
+    app.type(L"cls & echo README.md& title LINK_READY");
+    expect(L"LINK_READY",L"");
+    app.wait([&]{return contains(L"README.md");},"Terminal path printed");
+    auto hit=MAKELPARAM(MulDiv(40,dpi,96),MulDiv(67,dpi,96));
+    app.send(WM_LBUTTONDOWN,MK_CONTROL|MK_LBUTTON,hit);
+    app.send(WM_LBUTTONUP,MK_CONTROL,hit);
+    expect(L"README.md",L"文件预览");
+    std::cout<<"Terminal Ctrl+click opens relative path in built-in viewer OK\n";
     std::cout<<"Tab order, previous tab, pinned boundary, cancel, three close groups and undo OK\n";
 }

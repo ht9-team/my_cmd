@@ -1,5 +1,6 @@
 #pragma once
 #include <windows.h>
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <vector>
@@ -16,9 +17,15 @@ struct SavedNode {
 inline constexpr size_t MaxTabs=128,MaxPanes=256,MaxPerTab=16;
 inline constexpr size_t MaxTabName=64;
 std::wstring cleanTabName(std::wstring text);
+inline constexpr uint32_t tabColors[]={0,0x4D93F5,0x22B49A,0x92BF45,0xEDAD32,0xEC7854,0xE15C91,0xA47AEA};
+inline constexpr const wchar_t* tabColorNames[]={L"无标记",L"蓝色",L"青色",L"绿色",L"金色",L"橙色",L"玫红",L"紫色"};
+static_assert(std::size(tabColors)==std::size(tabColorNames));
 struct TabOptions {
     std::wstring name;
     bool pinned=false,zoomed=false;
+    std::wstring group;
+    unsigned color=0;
+    std::wstring prefix() const { return group.empty()?L"":L"[" + group + L"]  "; }
 };
 struct SavedTab {
     std::vector<SavedNode> nodes;

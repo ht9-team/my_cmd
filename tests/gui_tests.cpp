@@ -292,6 +292,13 @@ static void checkPreferences(App& app) {
     click(IDC_REMEMBER_LAYOUT);
     set(IDC_HISTORY,L"6543");
     capture(dlg,"settings-startup.bmp");
+    click(IDC_CONFIG_PAGE);
+    if (!show(IDC_IMPORT_CONFIG) || !show(IDC_EXPORT_CONFIG) || show(IDC_HISTORY) ||
+        !SendDlgItemMessageW(dlg,IDC_CONFIG_FILE,WM_GETTEXTLENGTH,0,0))
+        throw std::runtime_error("Configuration transfer page");
+    capture(dlg,"settings-transfer.bmp");
+    click(IDC_STARTUP);
+    if (optionValue(dlg,IDC_HISTORY)!=6543) throw std::runtime_error("Transfer tab discarded draft");
     click(IDC_APPEARANCE);
     select(IDC_THEME,24);
     click(IDC_RESETLOOK);
@@ -444,6 +451,9 @@ static void preview(App& app,const wchar_t* exe) {
     };
     auto rename=dialog(RenameTab,IDC_TABNAME);
     SendDlgItemMessageW(rename,IDC_TABNAME,WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"构建与发布"));
+    SendDlgItemMessageW(rename,IDC_TAB_GROUP,WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"项目 A"));
+    SendDlgItemMessageW(rename,IDC_TAB_COLOR,CB_SETCURSEL,2,0);
+    SendMessageW(rename,WM_COMMAND,MAKEWPARAM(IDC_TAB_COLOR,CBN_SELCHANGE),0);
     capture(rename,"rename.bmp");
     PostMessageW(rename,WM_COMMAND,IDCANCEL,0);
     app.wait([&]{return !IsWindow(rename);},"Cancel tab rename");
@@ -953,7 +963,8 @@ static void checkViewer(const wchar_t* exe) {
     fs::create_directories(userRoot);
     if (!SetEnvironmentVariableW(L"LOCALAPPDATA",userRoot.c_str())) throw std::runtime_error("Viewer profile");
     auto dir=fs::absolute(L"build/Workspace");
-    fs::create_directories(dir/L"docs");
+    fs::create_directories(dir/L"docs"/L"参考资料");
+    fs::create_directories(dir/L"docs"/L"示例");
     fs::create_directories(dir/L"src");
     fs::create_directories(dir/L"tests");
     std::ofstream(dir/L"docs"/L"说明 页面.txt",std::ios::binary)<<"Nested file with spaces";
@@ -1070,6 +1081,32 @@ static void checkViewer(const wchar_t* exe) {
         activeOrder=target;
     };
     int side=int(std::clamp(client.right*0.24f,214.f*dpi/96,300.f*dpi/96)+0.5f);
+    auto filterBy=[&](const wchar_t* term,bool sample=false) {
+        click(side-px(85),71);
+        auto dlg=picker("Open file type filter");
+        if (SendDlgItemMessageW(dlg,IDC_RESULTS,LB_GETCOUNT,0,0)!=6)
+            throw std::runtime_error("Missing file filter");
+        if (sample) capture(dlg,"file-filter.bmp");
+        confirm(dlg,term);
+    };
+    filterBy(L"images",true);
+    ready(L"图片");
+    app.send(WM_COMMAND,Copy);
+    if (!checkClipboard(app.window,L"# My Cmd")) throw std::runtime_error("Filtered preview lost");
+    capture(app.window,"filtered-view.bmp");
+    filterBy(L"all");
+    ready(L"README.md");
+    press(VK_F6);
+    ready(L"目录树");
+    press(VK_DOWN);
+    press(VK_RIGHT);
+    press(VK_RIGHT);
+    capture(app.window,"folder-tree.bmp");
+    press(VK_LEFT);
+    press(VK_ESCAPE);
+    ready(L"README.md");
+    if (app.caption().find(L"目录树")!=std::wstring::npos) throw std::runtime_error("Tree toggle");
+    std::cout<<"Directory tree, file filters and retained Markdown preview OK\n";
     int originalColor=capture(app.window,nullptr,3,px(97));
     int dragX=side+px(96);
     auto sidePixel=[&] { return capture(app.window,nullptr,side+px(50),px(97)); };

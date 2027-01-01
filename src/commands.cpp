@@ -6,6 +6,7 @@ std::vector<Command> commands(const Settings& settings,const CommandState& state
     std::vector<Command> out;
     for (const auto& b:bindings)
         out.push_back({b.action,b.title,b.group,settings.keys.label(b.action,L""),wide(b.key)+L" "+b.aliases});
+    out.push_back({NextInGroup,L"切换到同组下一标签",L"标签",L"Ctrl+Shift+F6",L"next group tab",state.sameGroup});
     out.push_back({PreviousTab,L"切回上次使用的标签",L"标签",L"Ctrl+F6",L"previous tab last used",state.previous});
     out.push_back({MoveTabLeft,L"标签左移",L"标签",L"Ctrl+Shift+PageUp",L"move tab left",state.moveLeft});
     out.push_back({MoveTabRight,L"标签右移",L"标签",L"Ctrl+Shift+PageDown",L"move tab right",state.moveRight});

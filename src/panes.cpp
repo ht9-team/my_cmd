@@ -74,7 +74,7 @@ UINT_PTR pick(HWND owner,const Theme& theme,const std::vector<Target>& targets,b
     if (!closed) for (size_t i=0;i<targets.size();++i)
         if (targets[i].active) preferred=unsigned(i+1);
     auto id=showPicker(owner,theme,closed?L"最近关闭的标签":L"标签和窗格",
-        closed?L"按标签名或目录查找关闭的标签":L"按标签名、程序标题或目录筛选",
+        closed?L"按分组、名称或目录查找关闭的标签":L"按分组、颜色、标签名、窗口标题或目录筛选",
         [&](std::wstring_view query,bool) {
             PickerRows rows;
             for (size_t i=0;i<targets.size();++i) {
@@ -98,10 +98,11 @@ UINT_PTR choosePane(HWND owner,const Theme& theme,const std::vector<Tab>& tabs,c
             number+=std::to_wstring(i+1);
             if (panes.size()>1) number+=L"."+std::to_wstring(j+1);
             std::wstring label=tab.options.pinned?L"[固定]  ":L"";
+            label+=tab.options.prefix();
             if (!tab.options.name.empty()) label+=tab.options.name+L"  ·  ";
             label+=pane.tabTitle();
             targets.push_back({pane.id,std::move(label),std::move(number),
-                               pane.remote?L"":pane.cwd().wstring(),pane.label,&pane==&active});
+                               pane.remote?L"":pane.cwd().wstring(),pane.label+L" "+tabColorNames[tab.options.color],&pane==&active});
         }
     }
     return pick(owner,theme,targets,false);
@@ -116,7 +117,8 @@ UINT_PTR ClosedTabs::choose(HWND owner,const Theme& theme) const {
     std::vector<Target> targets;
     for (const auto& entry:items) {
         auto& saved=entry.tab;
-        Target t{entry.id,entry.title,std::to_wstring((saved.nodes.size()+1)/2)+L" 窗格",{},{}};
+        Target t{entry.id,saved.options.prefix()+entry.title,std::to_wstring((saved.nodes.size()+1)/2)+L" 窗格",{},{}};
+        t.extra=tabColorNames[saved.options.color];
         if (saved.options.pinned) t.title=L"[固定]  "+t.title;
         for (auto& n:saved.nodes) if (!n.split && n.shell!=ShellKind::remote) {
             if (n.focused) t.path=n.directory.wstring();

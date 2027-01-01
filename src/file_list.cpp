@@ -2,10 +2,16 @@
 #include "locations.hpp"
 #include <algorithm>
 #include <cwchar>
+#include <cwctype>
 #include <stdexcept>
 
 namespace fs=std::filesystem;
 namespace {
+std::wstring extension(const fs::path& path) {
+    auto ext=path.extension().wstring();
+    for (auto& c:ext) c=wchar_t(std::towlower(c));
+    return ext;
+}
 uint64_t value(DWORD high,DWORD low) { return (uint64_t(high)<<32)|low; }
 std::wstring_view leaf(const fs::path& path) {
     std::wstring_view name=path.native();
@@ -21,6 +27,32 @@ struct Search {
     HANDLE handle;
     ~Search() { if (handle!=INVALID_HANDLE_VALUE) FindClose(handle); }
 };
+}
+bool isPicture(const fs::path& file) {
+    auto ext=extension(file);
+    for (auto s:{L".png",L".jpeg",L".jpg",L".gif",L".bmp",L".tif",L".tiff",L".ico",L".webp",L".jfif"})
+        if (ext==s) return true;
+    return false;
+}
+
+bool isMarkdown(const fs::path& file) {
+    auto ext=extension(file);
+    return ext==L".md" || ext==L".markdown" || ext==L".mdown";
+}
+bool showFile(const FileItem& item,FileFilter filter) {
+    if (item.directory || filter==FileFilter::all) return true;
+    if (filter==FileFilter::picture) return isPicture(item.path);
+    if (filter==FileFilter::markdown) return isMarkdown(item.path);
+    auto ext=extension(item.path);
+    if (filter==FileFilter::text)
+        return ext==L".txt" || ext==L".log" || ext==L".csv" || ext==L".tsv" || ext==L".out";
+    if (filter!=FileFilter::code) return false;
+    for (auto type:{L".cpp",L".cc",L".cxx",L".c",L".h",L".hpp",L".cs",L".py",L".go",L".rs",L".rb",
+         L".ts",L".js",L".tsx",L".jsx",L".html",L".css",L".sh",L".ps1",L".bat",L".cmd",L".java",
+         L".ini",L".conf",L".toml",L".yaml",L".yml",L".xml",L".json",L".cmake",L".sql"})
+        if (ext==type) return true;
+    auto name=item.path.filename();
+    return !_wcsicmp(name.c_str(),L"CMakeLists.txt") || !_wcsicmp(name.c_str(),L"Makefile");
 }
 int orderFiles(std::vector<FileItem>& items,FileOrder order,const fs::path& selected) {
     std::sort(items.begin(),items.end(),[order](const FileItem& a,const FileItem& b) {

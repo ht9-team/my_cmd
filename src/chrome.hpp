@@ -24,5 +24,5 @@ struct Chrome {
                     float start,int initialSize,const Screen& screen);
     Rect tabClose(const Renderer& r,size_t slot) const;
     void tab(Renderer& r,const Settings& colors,size_t slot,std::wstring_view title,
-             bool active,bool remote,bool unread,bool pinned) const;
+             bool active,bool remote,bool unread,bool pinned,uint32_t marker) const;
 };

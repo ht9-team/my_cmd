@@ -76,12 +76,13 @@ Rect Chrome::tabClose(const Renderer& r,size_t slot) const {
     return {tabStart+(slot+1)*tabWidth-32*s,(r.bar-24*s)/2,24*s,24*s};
 }
 void Chrome::tab(Renderer& r,const Settings& colors,size_t slot,std::wstring_view title,
-                 bool active,bool remote,bool unread,bool pinned) const {
+                 bool active,bool remote,bool unread,bool pinned,uint32_t marker) const {
     float s=r.scale,x=tabStart+slot*tabWidth;
     Rect area{x,5*s,tabWidth-3*s,r.bar-9*s};
     bool over=area.contains(pointerX,pointerY);
     if (active || over) r.rounded(area,7*s,active?colors.surface(14):colors.surface(9));
     if (active) r.rounded({x+12*s,r.bar-4*s,area.w-24*s,2*s},s,colors.accent);
+    if (marker) r.rounded({x+2*s,area.y+6*s,3*s,area.h-12*s},1.5f*s,marker);
     r.icon(remote?Icon::Link:Icon::Terminal,{x+4*s,0,29*s,r.bar},active?colors.accent:colors.surface(65));
     r.text(title,{x+35*s,0,tabWidth-68*s,r.bar},active?colors.foreground:colors.surface(80));
     Rect close=tabClose(r,slot);

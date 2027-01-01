@@ -9,5 +9,5 @@ enum Action : unsigned {
     CopyHistory, SaveHistory, RenameTab, PinTab, DuplicateTab, SwitchPane, ZoomPane, CopyDirectory, TabHere,
     RecentTabs, LaunchMenu, FavoriteFolders, WorkspaceList,
     MoveTabLeft, MoveTabRight, PreviousTab, CloseOthers, CloseToLeft, CloseToRight, ResetDividers,
-    ScrollTop, ScrollBottom, TerminalMenu, ResetBrowserLayout, ProfileBase=2000
+    ScrollTop, ScrollBottom, TerminalMenu, ResetBrowserLayout, NextInGroup, ProfileBase=2000
 };

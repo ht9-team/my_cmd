@@ -21,7 +21,7 @@ HMENU createMenu(Popup kind,const Settings& settings,const CommandState& state) 
             menu.add(ProfileBase+unsigned(i),settings.profiles[i].label());
     };
     auto tabs=[&](NativeMenu& menu) {
-        add(menu,{SwitchPane,PreviousTab,RenameTab,PinTab,DuplicateTab});
+        add(menu,{SwitchPane,PreviousTab,NextInGroup,RenameTab,PinTab,DuplicateTab});
         NativeMenu arrange;
         add(arrange,{MoveTabLeft,MoveTabRight,0,CloseToLeft,CloseToRight,CloseOthers});
         menu.submenu(L"整理标签",arrange);

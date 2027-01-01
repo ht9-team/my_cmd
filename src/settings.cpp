@@ -1,4 +1,5 @@
 #include "settings.hpp"
+#include "local_state.hpp"
 #include "resources.hpp"
 #include "dialogs.h"
 #include <windows.h>
@@ -23,14 +24,12 @@ std::string utf8(std::wstring_view text) {
     WideCharToMultiByte(CP_UTF8, 0, text.data(), int(text.size()), result.data(), n, nullptr, nullptr);
     return result;
 }
-Settings loadSettings(const std::filesystem::path& path) {
+static Settings parseSettings(const toml::table& config,const std::filesystem::path& path,bool importing=false) {
     Settings result;
-    if (!std::filesystem::exists(path)) return result;
-    std::ifstream in(path, std::ios::binary);
-    if (!in) throw std::runtime_error("Cannot open settings.toml");
-    auto config = toml::parse(in);
+    bool recognized=false;
     auto read = [&]<class T>(const char* key, T& value) {
         if (!config.contains(key)) return;
+        recognized=true;
         auto parsed = config[key].value_exact<T>();
         if (!parsed) throw std::runtime_error(std::string("Wrong type for ") + key);
         value = *parsed;
@@ -86,6 +85,7 @@ Settings loadSettings(const std::filesystem::path& path) {
     read("default_workspace",workspace);
     if (!workspace.empty()) result.defaultWorkspace=path.parent_path()/wide(workspace);
     if (config.contains("remote")) {
+        recognized=true;
         auto entries=config["remote"].as_array();
         if (!entries || entries->size()>100) throw std::runtime_error("Expected up to 100 [[remote]] tables");
         for (const auto& node:*entries) {
@@ -129,7 +129,56 @@ Settings loadSettings(const std::filesystem::path& path) {
     if (!theme.empty()) static_cast<Theme&>(result)=findTheme(wide(theme));
     else if (config.contains("theme") || config.contains("background") || config.contains("foreground") || config.contains("accent"))
         result.name=L"";
+    if (importing && (!recognized || config.contains("windows") || config.contains("tabs")))
+        throw std::runtime_error("没有识别到 My Cmd 设置，请选择 settings.toml 或其备份");
     return result;
+}
+
+Settings loadSettings(const std::filesystem::path& path) {
+    if (!std::filesystem::exists(path)) return {};
+    std::ifstream in(path,std::ios::binary);
+    if (!in) throw std::runtime_error("Cannot open settings.toml");
+    return parseSettings(toml::parse(in),path);
+}
+
+namespace {
+std::string readBytes(const std::filesystem::path& path) {
+    auto size=std::filesystem::file_size(path);
+    if (size>4*1024*1024) throw std::runtime_error("配置文件超过 4 MiB");
+    std::string bytes(size_t(size),'\0');
+    std::ifstream in(path,std::ios::binary);
+    if (!in.read(bytes.data(),std::streamsize(size)) || in.peek()!=EOF || in.bad())
+        throw std::runtime_error("配置读取失败或文件正在变化");
+    return bytes;
+}
+std::filesystem::path sibling(std::filesystem::path path,const wchar_t* suffix) { return path+=suffix; }
+}
+SettingsFile readSettingsFile(const std::filesystem::path& source,const std::filesystem::path& destination) {
+    SettingsFile file;
+    file.bytes=readBytes(source);
+    file.values=parseSettings(toml::parse(file.bytes),destination,true);
+    return file;
+}
+void installSettingsFile(const std::filesystem::path& destination,std::string_view bytes) {
+    // Commit exactly the bytes the user reviewed, even if the chosen file was replaced.
+    (void)parseSettings(toml::parse(bytes),destination,true);
+    LocalWriteLock lock(sibling(destination,L".lock"));
+    bool existing=std::filesystem::exists(destination);
+    auto previous=existing?readBytes(destination):std::string(resource(IDR_DEFAULT_SETTINGS));
+    if (existing && previous==bytes) return;
+    writeAtomic(sibling(destination,L".bak"),previous,true,true);
+    writeAtomic(destination,bytes,existing,true);
+}
+void exportSettingsFile(const std::filesystem::path& path,const std::filesystem::path& destination) {
+    for (const auto& protectedFile:{path,sibling(path,L".bak")}) {
+        if (!_wcsicmp(protectedFile.lexically_normal().c_str(),destination.lexically_normal().c_str()) ||
+            (std::filesystem::exists(destination) && std::filesystem::exists(protectedFile) &&
+             std::filesystem::equivalent(protectedFile,destination)))
+            throw std::runtime_error("请另选位置，避免覆盖现用设置或备份");
+    }
+    auto bytes=std::filesystem::exists(path)?readBytes(path):std::string(resource(IDR_DEFAULT_SETTINGS));
+    (void)parseSettings(toml::parse(bytes),path);
+    writeAtomic(destination,bytes,true,true);
 }
 
 // Replace only the TOML value. Keep comments, custom colors, connection
@@ -137,6 +186,7 @@ Settings loadSettings(const std::filesystem::path& path) {
 using Changes=std::vector<std::pair<std::string,std::string>>;
 static void saveValues(const std::filesystem::path& path,const Changes& changes) {
     if (changes.empty()) return;
+    LocalWriteLock lock(sibling(path,L".lock"));
     const bool existing=std::filesystem::exists(path);
     std::string source;
     if (existing) {
@@ -180,22 +230,8 @@ static void saveValues(const std::filesystem::path& path,const Changes& changes)
         limit=patch.begin;
     }
     source.insert(bom,additions);
-    auto temp=path;
-    temp+=L"."+std::to_wstring(GetCurrentProcessId())+L"."+std::to_wstring(GetTickCount64())+L".tmp";
-    HANDLE h=CreateFileW(temp.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
-    if (h==INVALID_HANDLE_VALUE) throw std::runtime_error("Cannot create settings file");
-    DWORD n=0;
-    bool ok=source.size()<=MAXDWORD && WriteFile(h,source.data(),DWORD(source.size()),&n,nullptr)
-        && n==source.size() && FlushFileBuffers(h);
-    CloseHandle(h);
-    if (ok) {
-        try { (void)loadSettings(temp); }
-        catch (...) { DeleteFileW(temp.c_str()); throw; }
-    }
-    if (!ok || !MoveFileExW(temp.c_str(),path.c_str(),MOVEFILE_WRITE_THROUGH|(existing?MOVEFILE_REPLACE_EXISTING:0))) {
-        DeleteFileW(temp.c_str());
-        throw std::runtime_error("Cannot save settings.toml");
-    }
+    (void)parseSettings(toml::parse(source),path);
+    writeAtomic(path,source,existing,true);
 }
 
 static std::string quotedValue(std::wstring_view value) {

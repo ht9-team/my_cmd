@@ -27,7 +27,6 @@ struct PreviewResult {
     std::map<size_t,Picture> illustrations;
     std::wstring info,error;
 };
-bool isPicture(const std::filesystem::path& file);
 class PreviewLoader {
     struct State;
     std::shared_ptr<State> state;

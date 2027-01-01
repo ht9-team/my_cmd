@@ -5,6 +5,7 @@
 #include <commdlg.h>
 #include <algorithm>
 #include <utility>
+#include <iterator>
 
 void Browser::attach(HWND hwnd,const Settings& settings) {
     owner=hwnd;
@@ -25,10 +26,12 @@ void Browser::resetView() {
     if (resizing) { resizing=false; ReleaseCapture(); }
     auto before=view;
     view={};
-    if (before.order!=view.order) index=orderFiles(items,view.order,selected);
+    tree.clear();
+    if (filter!=FileFilter::all) applyFilter(FileFilter::all);
+    else if (before.order!=view.order) index=orderFiles(items,view.order,selected);
     leave();
     reveal();
-    hint=L"已恢复自动宽度、显示侧栏和名称升序";
+    hint=L"已恢复全部类型、默认侧栏和名称升序";
     saveView(before,true);
 }
 void Browser::pick(HWND window,const Path& start) {
@@ -103,6 +106,9 @@ void Browser::dismiss() {
     trail={};
     hovered=nullptr;
     items.clear();
+    excluded.clear();
+    filter=FileFilter::all;
+    tree.clear();
     truncated=favorite=resizing=false;
     selected.clear();
     folder.clear();
@@ -118,9 +124,15 @@ std::wstring Browser::title() const {
     if (source) name+=L" · 源码";
     if (!matches.empty()) name+=L" · 匹配 "+std::to_wstring(currentHit+1)+L"/"+std::to_wstring(matches.size());
     if (image && zoom==1) name+=L" · 100%";
+    if (tree.open()) name+=L"  ·  目录树";
+    if (filter!=FileFilter::all) name+=L"  ·  "+std::wstring(filterNames[size_t(filter)]);
     return name+L"  ·  文件预览";
 }
 void Browser::receive() {
+    if (tree.open()) {
+        tree.receive();
+        tree.reveal(visible);
+    }
     auto out=loader.take();
     if (!open || !out) return;
     loading=listing=false;
@@ -139,12 +151,15 @@ void Browser::receive() {
         auto restore=target?*target:move==Travel::refresh?previous:Visit{};
         trail.commit(previous,out->contents.folder,move);
         folder=std::move(out->contents.folder);
+        tree.clear();
+        excluded.clear();
         items=std::move(out->contents.items);
         truncated=out->contents.truncated;
         favorite=out->favorite;
         first=0;
         hover=-1;
         select(out->contents.index,&restore);
+        if (filter!=FileFilter::all) applyFilter(filter);
         return;
     }
     document=std::move(out->document);
@@ -180,6 +195,46 @@ void Browser::step(int by) {
     if (next!=index) select(next);
     else reveal();
 }
+void Browser::applyFilter(FileFilter next) {
+    filter=next;
+    // Keep the document, scroll position and image zoom even if the selected
+    // file is temporarily outside the list. Directories always stay reachable.
+    if (!excluded.empty()) {
+        items.insert(items.end(),std::make_move_iterator(excluded.begin()),std::make_move_iterator(excluded.end()));
+        excluded.clear();
+        orderFiles(items,view.order,selected);
+    }
+    if (filter!=FileFilter::all) {
+        auto split=std::stable_partition(items.begin(),items.end(),[&](auto& item){ return showFile(item,filter); });
+        excluded.assign(std::make_move_iterator(split),std::make_move_iterator(items.end()));
+        items.erase(split,items.end());
+    }
+    index=-1;
+    for (int i=0;i<int(items.size());++i) if (items[i].path==selected) { index=i; break; }
+    first=0;
+    leave();
+    reveal();
+}
+void Browser::chooseFilter() try {
+    if (listing) return;
+    auto stamp=revision;
+    auto chosen=showPicker(owner,*theme,L"文件类型",L"保留所有子目录和当前预览，选择全部类型清除筛选",
+        [&](std::wstring_view query,bool) {
+            PickerRows rows;
+            constexpr const wchar_t* labels[]={L"all",L"images png jpg gif webp",L"md markdown",L"txt log csv",L"code cpp json toml",L"folders"};
+            for (size_t i=0;i<std::size(filterNames);++i)
+                if (matchesTerms(std::wstring(filterNames[i])+L" "+labels[i],query))
+                    rows.push_back({unsigned(i+1),filterNames[i],i==size_t(filter)?L"当前":L"",labels[i]});
+            return rows;
+        },{},nullptr,L"筛选",256,unsigned(filter)+1);
+    if (!open || revision!=stamp || !chosen || chosen>std::size(filterNames)) return;
+    tree.clear();
+    if (view.hidden) toggleSidebar();
+    applyFilter(FileFilter(chosen-1));
+    hint=std::wstring(filterNames[chosen-1])+L"    ·    显示 "+std::to_wstring(items.size())+
+        L" / "+std::to_wstring(items.size()+excluded.size())+L" 项    Ctrl+T 更改";
+} catch (const std::exception& e) { hint=wide(e.what()); }
+
 void Browser::chooseOrder() try {
     auto stamp=revision;
     auto chosen=showPicker(owner,*theme,L"文件排序",L"文件夹始终排在前面，排序保留当前预览",
@@ -197,6 +252,7 @@ void Browser::chooseOrder() try {
     if (!open || revision!=stamp || !chosen || chosen>std::size(orderNames)) return;
     if (view.order==FileOrder(chosen-1)) return;
     auto before=view;
+    tree.clear();
     view.order=FileOrder(chosen-1);
     index=orderFiles(items,view.order,selected);
     hover=-1;
@@ -227,6 +283,7 @@ void Browser::favorites(bool toggle) try {
 
 void Browser::toggleSidebar() {
     auto before=view;
+    tree.clear();
     view.hidden=!view.hidden;
     if (resizing) { resizing=false; ReleaseCapture(); }
     leave();

@@ -32,6 +32,7 @@ struct Options {
     void hint(HWND dlg) {
         invalid=0;
         SetDlgItemTextW(dlg,IDC_OPTIONS_INFO,page==IDC_APPEARANCE?L"预览仅显示草稿，保存后应用到当前窗口。":
+            page==IDC_CONFIG_PAGE?L"此处只迁移设置，不包含会话、收藏或私钥文件。":
             page==IDC_STARTUP?L"Shift + 右键始终打开终端菜单。":L"↑ ↓ 选择    Page Up / Down 翻页    Enter 编辑字母");
     }
     void select(HWND dlg,int next) {
@@ -45,8 +46,13 @@ struct Options {
             if (id==IDC_THEME_LABEL) group=IDC_APPEARANCE;
             if (id==IDC_START_LABEL) group=IDC_STARTUP;
             if (id==IDC_KEY_LABEL) group=IDC_KEYMAP;
+            if (id==IDC_CONFIG_LABEL) group=IDC_CONFIG_PAGE;
             if (group) ShowWindow(child,group==page?SW_SHOWNA:SW_HIDE);
             else InvalidateRect(child,nullptr,FALSE);
+        }
+        if (page==IDC_CONFIG_PAGE) {
+            std::error_code ec;
+            EnableWindow(GetDlgItem(dlg,IDC_RESTORE_CONFIG),std::filesystem::is_regular_file(appDirectory()/L"settings.toml.bak",ec));
         }
         if (page==IDC_KEYMAP) keys.show();
         if (page==IDC_APPEARANCE) look.update(dlg);
@@ -58,6 +64,7 @@ struct Options {
     void init(HWND dlg) {
         style.init(dlg,initial);
         look.init(dlg,initial);
+        SetDlgItemTextW(dlg,IDC_CONFIG_FILE,(appDirectory()/L"settings.toml").c_str());
         for (auto shell:{L"cmd.exe",L"powershell.exe -NoLogo",L"pwsh.exe -NoLogo",L"wsl.exe"})
             SendDlgItemMessageW(dlg,IDC_SHELL,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(shell));
         SetDlgItemTextW(dlg,IDC_SHELL,initial.shell.c_str());
@@ -103,7 +110,8 @@ struct Options {
     bool command(HWND dlg,int id,int code) {
         if (invalid && ((invalid==id && (code==EN_CHANGE || code==CBN_EDITCHANGE || code==CBN_SELCHANGE))
                      || id==IDC_RESETLOOK)) hint(dlg);
-        if (id>=IDC_APPEARANCE && id<=IDC_KEYMAP) select(dlg,id);
+        if ((id>=IDC_APPEARANCE && id<=IDC_KEYMAP) || id==IDC_CONFIG_PAGE) select(dlg,id);
+        else if (id==IDC_IMPORT_CONFIG || id==IDC_EXPORT_CONFIG || id==IDC_RESTORE_CONFIG) transferConfig(dlg,id);
         else if (id==IDOK) save(dlg);
         else if (id==IDCANCEL) EndDialog(dlg,IDCANCEL);
         else if (id==IDC_PICK_WORKFILE) browseWorkspace(dlg);
@@ -141,7 +149,7 @@ INT_PTR CALLBACK optionsProc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp) try {
         auto& item=*reinterpret_cast<const DRAWITEMSTRUCT*>(lp);
         if (item.CtlID==IDC_SAMPLE) form->look.paint(dlg,item,form->style.input);
         else if (item.CtlID==IDC_BINDING) form->keys.paint(item,form->style);
-        else if (item.CtlID>=IDC_APPEARANCE && item.CtlID<=IDC_KEYMAP)
+        else if ((item.CtlID>=IDC_APPEARANCE && item.CtlID<=IDC_KEYMAP) || item.CtlID==IDC_CONFIG_PAGE)
             form->style.button(item,true,item.CtlID==UINT(form->page));
         else return form->style.control(msg,wp,lp);
         return TRUE;
@@ -154,7 +162,8 @@ INT_PTR CALLBACK optionsProc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp) try {
 }
 
 struct Rename {
-    std::wstring value;
+    TabOptions value;
+    const std::vector<std::wstring>& groups;
     Theme theme;
     DialogStyle style;
 };
@@ -165,15 +174,38 @@ INT_PTR CALLBACK tabNameProc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp) try {
         form.style.init(dlg,form.theme);
         auto edit=GetDlgItem(dlg,IDC_TABNAME);
         SendMessageW(edit,EM_SETLIMITTEXT,MaxTabName,0);
-        SetWindowTextW(edit,form.value.c_str());
+        SetWindowTextW(edit,form.value.name.c_str());
+        for (const auto& group:form.groups)
+            SendDlgItemMessageW(dlg,IDC_TAB_GROUP,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(group.c_str()));
+        SendDlgItemMessageW(dlg,IDC_TAB_GROUP,CB_LIMITTEXT,MaxTabName,0);
+        SetDlgItemTextW(dlg,IDC_TAB_GROUP,form.value.group.c_str());
+        for (auto name:tabColorNames)
+            SendDlgItemMessageW(dlg,IDC_TAB_COLOR,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(name));
+        SendDlgItemMessageW(dlg,IDC_TAB_COLOR,CB_SETCURSEL,form.value.color,0);
         SendMessageW(edit,EM_SETSEL,0,-1);
         return TRUE;
     }
     auto form=reinterpret_cast<Rename*>(GetWindowLongPtrW(dlg,DWLP_USER));
     if (!form) return FALSE;
+    if (msg==WM_DRAWITEM && wp==IDC_COLOR_SAMPLE) {
+        const auto& item=*reinterpret_cast<const DRAWITEMSTRUCT*>(lp);
+        auto i=size_t(SendDlgItemMessageW(dlg,IDC_TAB_COLOR,CB_GETCURSEL,0,0));
+        auto rgb=i<std::size(tabColors)?tabColors[i]:0;
+        auto brush=CreateSolidBrush(rgb?RGB(rgb>>16,(rgb>>8)&255,rgb&255):form->style.field);
+        FillRect(item.hDC,&item.rcItem,brush);
+        DeleteObject(brush);
+        return TRUE;
+    }
     if (msg!=WM_COMMAND) return form->style.control(msg,wp,lp);
+    if (LOWORD(wp)==IDC_TAB_COLOR && HIWORD(wp)==CBN_SELCHANGE) {
+        InvalidateRect(GetDlgItem(dlg,IDC_COLOR_SAMPLE),nullptr,TRUE);
+        return TRUE;
+    }
     if (LOWORD(wp)==IDOK) {
-        form->value=cleanTabName(dialogText(dlg,IDC_TABNAME));
+        form->value.name=cleanTabName(dialogText(dlg,IDC_TABNAME));
+        form->value.group=cleanTabName(dialogText(dlg,IDC_TAB_GROUP));
+        auto color=unsigned(SendDlgItemMessageW(dlg,IDC_TAB_COLOR,CB_GETCURSEL,0,0));
+        form->value.color=color<std::size(tabColors)?color:0;
         EndDialog(dlg,IDOK);
         return TRUE;
     }
@@ -181,8 +213,8 @@ INT_PTR CALLBACK tabNameProc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp) try {
     return FALSE;
 } catch (const std::exception&) { EndDialog(dlg,IDCANCEL); return TRUE; }
 }
-std::optional<std::wstring> editTabName(HWND parent,const Theme& theme,std::wstring initial) {
-    Rename form{std::move(initial),theme,{}};
+std::optional<TabOptions> editTabName(HWND parent,const Theme& theme,TabOptions initial,const std::vector<std::wstring>& groups) {
+    Rename form{std::move(initial),groups,theme,{}};
     auto result=DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_TABNAME),parent,tabNameProc,
                                 reinterpret_cast<LPARAM>(&form));
     if (result==-1) throw std::runtime_error("无法打开重命名窗口");

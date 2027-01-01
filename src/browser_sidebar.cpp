@@ -19,12 +19,12 @@ void Browser::drawNavigation(Renderer& r,const Settings& t,float top,float bar,f
     float offset=view.hidden?0.f:side+s;
     body={offset,top+bar,std::max(1.f,w-offset),list.h};
     int capacity=std::max(1,int(list.h/(32*s)));
-    if (visible!=capacity) { visible=capacity; reveal(); }
+    if (visible!=capacity) { visible=capacity; reveal(); if (tree.open()) tree.reveal(visible); }
     r.fill(area,t.background);
     r.fill({0,0,w,top},t.surface(5));
     r.fill({0,top-s,w,s},line);
     divider=view.hidden?Rect{}:Rect{side-4*s,top,8*s,h-top-foot};
-    if (view.hidden) sortButton=fileSearch={};
+    if (view.hidden) sortButton=fileSearch=treeButton=filterButton={};
     else {
         r.fill({0,top,side,h-top},t.surface(3));
         drawSidebar(r,t,top,bar);
@@ -83,19 +83,39 @@ void Browser::drawSidebar(Renderer& r,const Settings& t,float top,float bar) {
     float s=scale,side=list.w;
     auto ink=t.foreground,muted=t.surface(67),accent=t.accent;
     fileSearch={side-37*s,top+6*s,30*s,30*s};
-    sortButton={7*s,top+6*s,side-49*s,30*s};
-    for (auto button:{&sortButton,&fileSearch})
-        if (hovered==button) r.rounded(*button,5*s,t.surface(14));
+    treeButton={side-69*s,top+6*s,30*s,30*s};
+    filterButton={side-101*s,top+6*s,30*s,30*s};
+    sortButton={5*s,top+6*s,std::max(0.f,side-108*s),30*s};
+    if (side<143*s) {
+        sortButton={4*s,top+6*s,25*s,30*s};
+        filterButton={side*0.25f,top+6*s,25*s,30*s};
+        treeButton={side*0.5f,top+6*s,25*s,30*s};
+        fileSearch={side*0.75f-3*s,top+6*s,25*s,30*s};
+    }
+    for (auto button:{&sortButton,&filterButton,&treeButton,&fileSearch}) {
+        bool marked=(button==&treeButton && tree.open()) || (button==&filterButton && filter!=FileFilter::all);
+        if (marked || hovered==button) r.rounded(*button,5*s,marked?accent:t.surface(14),marked?0.18f:1.f);
+    }
     r.icon(Icon::Search,fileSearch,listing?muted:ink);
-    r.icon(Icon::Sort,{9*s,top+6*s,28*s,30*s},listing?muted:accent);
-    if (side>=151*s) {
-        r.text(orderNames[size_t(view.order)],{40*s,top,75*s,bar},ink);
-        if (side>=210*s) {
+    r.icon(Icon::Folder,treeButton,tree.open()?accent:ink);
+    auto fx=filterButton.x+filterButton.w/2,fy=filterButton.y+filterButton.h/2;
+    for (int i=0;i<3;++i) {
+        float half=(8-3*i)*s;
+        r.rounded({fx-half,fy+(5*i-6)*s,2*half,2*s},s,filter==FileFilter::all?ink:accent);
+    }
+    r.icon(Icon::Sort,{sortButton.x,sortButton.y,26*s,30*s},listing?muted:accent);
+    if (side>=176*s) {
+        auto label=tree.open()?L"目录树":filter!=FileFilter::all?filterNames[size_t(filter)]:orderNames[size_t(view.order)];
+        if (side<204*s && !tree.open()) label=filter==FileFilter::all?L"排序":L"筛选";
+        r.text(label,{35*s,top,sortButton.w-31*s,bar},ink);
+        if (side>=265*s && !tree.open()) {
             auto count=std::to_wstring(items.size())+(truncated?L"+":L"")+L" 项";
-            r.text(count,{110*s,top,side-154*s,bar},muted);
+            r.text(count,{112*s,top,side-219*s,bar},muted);
         }
-    } else r.text(L"排序",{38*s,top,34*s,bar},ink);
+    }
     r.fill({0,top+bar-s,side,s},t.surface(14));
+    if (tree.open()) { drawTree(r,t); return; }
+    if (items.empty() && !excluded.empty()) r.text(L"没有匹配项",{12*s,list.y+4*s,side-24*s,30*s},muted);
     r.target->PushAxisAlignedClip(list.bounds(),D2D1_ANTIALIAS_MODE_ALIASED);
     for (int i=first;i<std::min(first+visible+1,int(items.size()));++i) {
         const auto& item=items[i];
@@ -104,8 +124,7 @@ void Browser::drawSidebar(Renderer& r,const Settings& t,float top,float bar) {
         if (i==index) r.rounded({7*s,y+6*s,3*s,18*s},1.5f*s,accent);
         if (item.directory) r.icon(Icon::Folder,{12*s,y,30*s,30*s},t.light()?0x936100:0xEEC579);
         else {
-            auto ext=item.path.extension();
-            bool md=!_wcsicmp(ext.c_str(),L".md") || !_wcsicmp(ext.c_str(),L".markdown") || !_wcsicmp(ext.c_str(),L".mdown");
+            bool md=isMarkdown(item.path);
             bool picture=isPicture(item.path);
             r.code(md?L"M↓":picture?L"▧":L"≡",{20*s,y,22*s,30*s},md?accent:picture?t.ansi[4]:muted);
         }
@@ -124,6 +143,8 @@ std::wstring Browser::statusText() const {
     if (loading) return L"正在加载…";
     if (resizing || hovered==&divider) return L"拖动分隔线调整宽度，双击恢复默认";
     if (hovered==&sidebarButton) return view.hidden?L"显示文件列表    F9    ·    重置布局    Ctrl+F9":L"隐藏文件列表    F9    ·    重置布局    Ctrl+F9";
+    if (hovered==&treeButton) return tree.open()?L"返回文件列表    F6":L"目录树    F6";
+    if (hovered==&filterButton) return L"筛选文件类型    Ctrl+T";
     if (hovered==&sortButton) return L"按名称、大小或修改时间排序    Ctrl+S";
     if (hovered==&star) return favorite?L"取消收藏当前目录    Ctrl+D":L"收藏当前目录    Ctrl+D";
     if (hovered==&bookmarks) return L"打开或管理收藏目录    Ctrl+G";
@@ -136,6 +157,11 @@ std::wstring Browser::statusText() const {
     if (hovered==&close) return L"返回终端    Esc";
     if (hovered==&choose) return L"打开文件    Ctrl+O";
     if (hovered==&launch) return L"在此打开终端    Ctrl+Enter";
+    if (tree.open()) {
+        if (!tree.info.empty()) return tree.info;
+        if (hover>=0 && hover<rowCount()) return tree.nodes[hover].path.wstring();
+        return L"← → 折叠或展开    Enter 进入    F6 返回列表";
+    }
     if (hover>=0 && hover<int(items.size())) {
         const auto& item=items[hover];
         return item.path.filename().wstring()+L"    ·    "+(item.directory?L"文件夹":fileSizeText(item.bytes))+

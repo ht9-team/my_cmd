@@ -3,6 +3,8 @@
 shell = ''
 font = 'Cascadia Mono'
 font_size = 16          # device-independent pixels, 10..40
+line_height = 132       # percentage of font size, 100..200, subject to font metrics
+padding = 13            # inner margin per pane in device-independent pixels, 0..40
 cursor_shape = 'bar'    # bar, block or underline
 cursor_blink = false    # use the Windows caret interval when enabled
 color_emoji = true      # use available DirectWrite color fonts
@@ -13,15 +15,47 @@ background = '#10151F'
 foreground = '#DAE3EF'
 accent = '#62D6C2'
 default_workspace = ''  # optional TOML file when there is no session to resume
+inherit_directory = false # use the active local folder for new tabs
 restore_sessions = true # restore saved windows on first normal launch
 copy_on_select = false
 ctrl_o_preview = true   # local shells only, ignored in full-screen apps
 ctrl_v_paste = true     # false passes Ctrl+V to the foreground program
 
-# Optional Ctrl+Shift letter overrides. Use '' to disable. Each letter must be unique.
+# Optional letter overrides. Use '' to disable. Letters must be unique within each group.
+# Ctrl+Shift
 # key_palette = 'J'
-# key_next_pane = 'P'
 # key_new_tab = 'T'
+# key_close_pane = 'W'
+# key_split_right = 'D'
+# key_split_down = 'E'
+# key_next_pane = 'P'
+# key_browse = 'B'
+# key_themes = 'K'
+# key_search = 'F'
+# key_ssh = 'S'
+# key_reload = 'R'
+# key_select = 'A'
+# key_copy = 'C'
+# key_paste = 'V'
+
+# Ctrl+Alt
+# key_switch_pane = 'F'
+# key_zoom_pane = 'Z'
+# key_rename_tab = 'N'
+# key_pin_tab = 'P'
+# key_duplicate_tab = 'D'
+# key_reopen_tab = 'T'
+# key_recent_tabs = 'H'
+# key_copy_directory = 'Y'
+# key_copy_picture = 'C'
+# key_paste_image = 'V'
+# key_paste_line = 'L'
+# key_copy_history = 'A'
+# key_save_history = 'E'
+# key_open_workspace = 'O'
+# key_save_workspace = 'W'
+# key_save_all = 'S'
+# key_restore_all = 'R'
 
 # Uncomment and edit to add an SSH / SFTP profile. Never put passwords here.
 # [[remote]]

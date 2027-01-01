@@ -291,6 +291,100 @@ static HWND filterPanes(App& app,const wchar_t* query,int expected) {
                                                  " entries, got "+std::to_string(found));
     return dlg;
 }
+// GetWindowText cannot read an edit owned by a different process.
+static int optionValue(HWND dlg,int id) {
+    wchar_t value[32]{};
+    SendDlgItemMessageW(dlg,id,WM_GETTEXT,32,reinterpret_cast<LPARAM>(value));
+    return _wtoi(value);
+}
+static void checkPreferences(App& app) {
+    auto dlg=actionDialog(app,Preferences,IDC_THEME);
+    auto show=[&](int id) { return IsWindowVisible(GetDlgItem(dlg,id))!=FALSE; };
+    auto click=[&](int id) { SendDlgItemMessageW(dlg,id,BM_CLICK,0,0); };
+    auto set=[&](int id,const wchar_t* text) {
+        SendDlgItemMessageW(dlg,id,WM_SETTEXT,0,reinterpret_cast<LPARAM>(text));
+    };
+    auto select=[&](int id,int i) {
+        if (SendDlgItemMessageW(dlg,id,CB_SETCURSEL,i,0)!=i) throw std::runtime_error("Cannot select setting");
+        SendMessageW(dlg,WM_COMMAND,MAKEWPARAM(id,CBN_SELCHANGE),reinterpret_cast<LPARAM>(GetDlgItem(dlg,id)));
+    };
+    auto current=[&](int id){return SendDlgItemMessageW(dlg,id,CB_GETCURSEL,0,0);};
+    auto checked=[&](int id){return SendDlgItemMessageW(dlg,id,BM_GETCHECK,0,0)==BST_CHECKED;};
+    auto count=[&]{return SendDlgItemMessageW(dlg,IDC_BINDING,LB_GETCOUNT,0,0);};
+    if (!show(IDC_SAMPLE) || show(IDC_HISTORY) || show(IDC_BINDING) ||
+        SendDlgItemMessageW(dlg,IDC_THEME,CB_GETCOUNT,0,0)!=26 || current(IDC_THEME)!=0)
+        throw std::runtime_error("Appearance page or theme choices");
+    if (capture(dlg,"preferences.bmp",3,3)!=0x10151F) throw std::runtime_error("Dark settings background");
+    select(IDC_THEME,24);
+    set(IDC_FONTNAME,L"Consolas");
+    set(IDC_LINEHEIGHT,L"150");
+    set(IDC_PADDING,L"10");
+    POINT pixel{3,3};
+    MapWindowPoints(GetDlgItem(dlg,IDC_SAMPLE),dlg,&pixel,1);
+    auto color=capture(dlg,"settings-preview.bmp",pixel.x,pixel.y);
+    if (color!=0xFBF1C7) throw std::runtime_error("Light draft pixel was "+std::to_string(color));
+    click(IDC_STARTUP);
+    if (!show(IDC_HISTORY) || show(IDC_THEME) || show(IDC_KEYFILTER)) throw std::runtime_error("Startup visibility");
+    set(IDC_WORKFILE,L"C:\\开发\\项目.toml");
+    click(IDC_CLEAR_WORKFILE);
+    if (SendDlgItemMessageW(dlg,IDC_WORKFILE,WM_GETTEXTLENGTH,0,0)) throw std::runtime_error("Clear workspace");
+    set(IDC_HISTORY,L"20001");
+    click(IDC_KEYMAP);
+    SendMessageW(dlg,WM_COMMAND,IDOK,0);
+    if (!show(IDC_HISTORY) || show(IDC_LETTER)) throw std::runtime_error("Reveal invalid history");
+    click(IDC_APPEARANCE);
+    set(IDC_LINEHEIGHT,L"99");
+    click(IDC_STARTUP);
+    SendMessageW(dlg,WM_COMMAND,IDOK,0);
+    if (!show(IDC_LINEHEIGHT) || show(IDC_HISTORY)) throw std::runtime_error("Reveal invalid line height");
+    PostMessageW(dlg,WM_COMMAND,IDCANCEL,0);
+    app.wait([&]{return !IsWindow(dlg);},"Cancel staged theme and invalid controls");
+    dlg=actionDialog(app,Preferences,IDC_THEME);
+    if (current(IDC_THEME)!=0 || optionValue(dlg,IDC_LINEHEIGHT)!=132 || optionValue(dlg,IDC_HISTORY)!=5000 || optionValue(dlg,IDC_PADDING)!=13)
+        throw std::runtime_error("Canceled draft leaked");
+    click(IDC_STARTUP);
+    click(IDC_INHERIT);
+    set(IDC_HISTORY,L"6543");
+    capture(dlg,"settings-startup.bmp");
+    click(IDC_APPEARANCE);
+    select(IDC_THEME,24);
+    click(IDC_RESETLOOK);
+    if (current(IDC_THEME)!=0 || !checked(IDC_INHERIT)) throw std::runtime_error("Reset appearance scope");
+    select(IDC_CURSOR_SHAPE,2);
+    click(IDC_CURSOR_BLINK);
+    click(IDC_COLOR_EMOJI);
+    set(IDC_LINEHEIGHT,L"145");
+    set(IDC_PADDING,L"11");
+    click(IDC_KEYMAP);
+    if (count()!=31 || !show(IDC_BINDING) || show(IDC_HISTORY) || show(IDC_KEY_EMPTY))
+        throw std::runtime_error("Shortcut page initial state");
+    RECT area{};
+    GetClientRect(GetDlgItem(dlg,IDC_BINDING),&area);
+    if (area.bottom!=9*SendDlgItemMessageW(dlg,IDC_BINDING,LB_GETITEMHEIGHT,0,0))
+        throw std::runtime_error("Partial shortcut row");
+    capture(dlg,"settings-keys.bmp");
+    set(IDC_KEYFILTER,L"not_an_action_123");
+    if (count() || !show(IDC_KEY_EMPTY) || IsWindowEnabled(GetDlgItem(dlg,IDC_LETTER)))
+        throw std::runtime_error("Shortcut empty feedback");
+    set(IDC_KEYFILTER,L"窗格 ctrl+alt+z");
+    if (count()!=1 || current(IDC_LETTER)!=26) throw std::runtime_error("Shortcut group search");
+    select(IDC_LETTER,0);
+    if (count()!=31 || current(IDC_LETTER)!=0) throw std::runtime_error("Keep disabled action selected");
+    click(IDC_RESETONE);
+    if (current(IDC_LETTER)!=26) throw std::runtime_error("Reset single shortcut");
+    select(IDC_LETTER,'F'-'A'+1);
+    set(IDC_KEYFILTER,L"switch_pane");
+    if (count()!=1 || current(IDC_LETTER)!=26) throw std::runtime_error("Alt group swap");
+    click(IDC_RESETKEYS);
+    set(IDC_KEYFILTER,L"zoom_pane");
+    if (current(IDC_LETTER)!=26) throw std::runtime_error("Reset grouped shortcuts");
+    select(IDC_LETTER,'B'-'A'+1);
+    set(IDC_KEYFILTER,L"palette");
+    select(IDC_LETTER,'P'-'A'+1);
+    PostMessageW(dlg,WM_COMMAND,IDOK,0);
+    app.wait([&]{return !IsWindow(dlg);},"Save all preference pages");
+    std::cout<<"Theme preview, cancel, range validation and 31 grouped shortcuts OK"<<std::endl;
+}
 static void preview(App& app,const wchar_t* exe) {
     app.launch(exe,L"cmd.exe /D /Q");
     MoveWindow(app.window,10,10,1020,620,TRUE);
@@ -388,20 +482,17 @@ static void preview(App& app,const wchar_t* exe) {
     auto dialog=[&](unsigned id,int child) {
         return actionDialog(app,id,child);
     };
-    auto preferences=dialog(Preferences,IDC_HISTORY);
-    capture(preferences,"preferences.bmp");
-    if (SendDlgItemMessageW(preferences,IDC_CURSOR_SHAPE,CB_SETCURSEL,2,0)!=2)
-        throw std::runtime_error("Cannot select underline cursor");
-    SendDlgItemMessageW(preferences,IDC_CURSOR_BLINK,BM_SETCHECK,BST_CHECKED,0);
-    SendDlgItemMessageW(preferences,IDC_COLOR_EMOJI,BM_SETCHECK,BST_UNCHECKED,0);
-    SendDlgItemMessageW(preferences,IDC_HISTORY,WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"6543"));
+    auto rename=dialog(RenameTab,IDC_TABNAME);
+    SendDlgItemMessageW(rename,IDC_TABNAME,WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"构建与发布"));
+    capture(rename,"rename.bmp");
+    PostMessageW(rename,WM_COMMAND,IDCANCEL,0);
+    app.wait([&]{return !IsWindow(rename);},"Cancel tab rename");
+    auto connect=dialog(Ssh,IDC_HOST);
+    capture(connect,"connection.bmp");
+    PostMessageW(connect,WM_COMMAND,IDCANCEL,0);
+    app.wait([&]{return !IsWindow(connect);},"Cancel connection");
+    checkPreferences(app);
     constexpr int chosenLetter='P'-'A'+1;
-    if (SendDlgItemMessageW(preferences,IDC_LETTER,CB_SETCURSEL,chosenLetter,0)!=chosenLetter)
-        throw std::runtime_error("Cannot select P");
-    SendMessageW(preferences,WM_COMMAND,MAKEWPARAM(IDC_LETTER,CBN_SELCHANGE),
-                 reinterpret_cast<LPARAM>(GetDlgItem(preferences,IDC_LETTER)));
-    PostMessageW(preferences,WM_COMMAND,IDOK,0);
-    app.wait([&]{return !IsWindow(preferences);},"Native preferences save");
     auto palette=dialog(CommandPalette,IDC_QUERY);
     if (capture(palette,"commands.bmp",3,3)!=0x10151F) throw std::runtime_error("Dark picker background");
     RECT listArea{};
@@ -429,8 +520,16 @@ static void preview(App& app,const wchar_t* exe) {
         throw std::runtime_error("Command palette filter");
     PostMessageW(GetDlgItem(palette,IDC_QUERY),WM_KEYDOWN,VK_RETURN,1);
     app.wait([&]{return app.caption().find(L"[3/3]")!=std::wstring::npos;},"Execute command palette selection");
+    app.wait([&] {
+        app.send(WM_COMMAND,CopyDirectory);
+        return checkClipboard(app.window,(std::filesystem::current_path()/L"portable").c_str());
+    },"New tab inherits the local working directory");
     app.send(WM_COMMAND,CloseTab);
     auto reopened=dialog(Preferences,IDC_HISTORY);
+    if (optionValue(reopened,IDC_LINEHEIGHT)!=145 || optionValue(reopened,IDC_PADDING)!=11 ||
+        SendDlgItemMessageW(reopened,IDC_INHERIT,BM_GETCHECK,0,0)!=BST_CHECKED)
+        throw std::runtime_error("Reopened layout or inherited directory setting");
+    SendDlgItemMessageW(reopened,IDC_KEYMAP,BM_CLICK,0,0);
     // For controls in a different process, request the edit text explicitly.
     wchar_t history[32]{};
     SendDlgItemMessageW(reopened,IDC_HISTORY,WM_GETTEXT,32,reinterpret_cast<LPARAM>(history));
@@ -438,6 +537,9 @@ static void preview(App& app,const wchar_t* exe) {
     std::cout<<"Reopened history="<<_wtoi(history)<<" palette="<<letter<<std::endl;
     if (std::wstring(history)!=L"6543") throw std::runtime_error("History length not remembered");
     if (letter!=chosenLetter) throw std::runtime_error("Palette shortcut not remembered");
+    SendDlgItemMessageW(reopened,IDC_KEYFILTER,WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"zoom_pane"));
+    if (SendDlgItemMessageW(reopened,IDC_LETTER,CB_GETCURSEL,0,0)!='B'-'A'+1)
+        throw std::runtime_error("Ctrl+Alt shortcut not remembered");
     if (SendDlgItemMessageW(reopened,IDC_CURSOR_SHAPE,CB_GETCURSEL,0,0)!=2 ||
         SendDlgItemMessageW(reopened,IDC_CURSOR_BLINK,BM_GETCHECK,0,0)!=BST_CHECKED ||
         SendDlgItemMessageW(reopened,IDC_COLOR_EMOJI,BM_GETCHECK,0,0)!=BST_UNCHECKED)
@@ -476,6 +578,12 @@ static void preview(App& app,const wchar_t* exe) {
         throw std::runtime_error("Light picker and recent tabs");
     PostMessageW(recent,WM_COMMAND,IDCANCEL,0);
     app.wait([&]{return !IsWindow(recent);},"Cancel light recent tabs picker");
+    auto lightSettings=dialog(Preferences,IDC_THEME);
+    if (capture(lightSettings,"settings-light.bmp",3,3)!=0xFBF1C7 ||
+        SendDlgItemMessageW(lightSettings,IDC_THEME,CB_GETCURSEL,0,0)!=24)
+        throw std::runtime_error("Light preferences");
+    PostMessageW(lightSettings,WM_COMMAND,IDCANCEL,0);
+    app.wait([&]{return !IsWindow(lightSettings);},"Light settings on reopen");
     App restored;
     restored.launch(exe);
     restored.wait([&]{return capture(restored.window,nullptr,5,200)==0xFBF1C7;},"Theme persists in a new process");

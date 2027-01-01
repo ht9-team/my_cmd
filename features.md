@@ -8,6 +8,12 @@ implemented 表示实现已入库，验收结果以对应提交的 Windows CI �
 
 ## Current Capabilities
 
+### 分页设置和本地目录继承 · implemented
+- src/preferences.cpp 管理外观、启动与输入、快捷键三页的同一份草稿。保存时检查范围并定位错误字段，取消时丢弃草稿。src/dialog_style.cpp 为设置、连接、改名和各类查找窗口共用按钮、分栏列表、系统高对比度颜色和画刷管理。
+- src/appearance.cpp 使用独立的 Screen 和 Renderer 预览配色、字体、行高、边距和光标，不启动会话。src/settings.cpp 保留 TOML 自定义色，对原始 UTF-8 字节范围按倒序批量修改，再从临时文件重新读入并校验。
+- src/key_editor.cpp 筛选并编辑两组共 31 项字母按键。src/shortcuts.cpp 只在组内交换和检查冲突。src/main.cpp 可让加号和本地启动菜单继承当前目录，默认关闭，内置远程连接不传递目录。
+- tests/core_tests.cpp 覆盖新旧配置、范围、注释、分组冲突和字体回退。tests/gui_tests.cpp 在两个 Windows 运行器上检查独立预览、取消、跨页定位、重置、保存重开和新标签路径。真实桌面输入法、高对比度与混合 DPI 仍需实机检查。
+
 ### 命令入口、主题化查找和按需恢复 · implemented
 - src/commands.cpp 将固定组合键与 src/shortcuts.hpp 的可配置绑定汇入可用命令列表。src/menus.cpp 创建独立启动菜单和分组主菜单。src/chrome.cpp 让标签关闭绘制和命中共用坐标。
 - src/picker.cpp 为命令、窗格、关闭历史、文件、页内文字和地址选择提供原生 Win32 列表。保留完整行文本，按主题绘制分列结果、当前选择和空状态。高对比度使用系统色。名称查找支持不分大小写的多词交集，正文仍依照原文匹配。
@@ -47,7 +53,7 @@ implemented 表示实现已入库，验收结果以对应提交的 Windows CI �
 - tests/core_tests.cpp 覆盖单字节分段、超限恢复、颜色和两万行搜索。tests/gui_tests.cpp 验证真实终端图像输出及 13 个标签缩减后的线程回收。
 
 ### 图形设置、命令面板和快捷键 · implemented
-- src/preferences.cpp、src/picker.cpp 和 src/app.rc 提供原生对话框。命令面板可按中文名称或英文标识筛选。src/shortcuts.hpp 维护 14 项 Ctrl+Shift 字母绑定，菜单与终端共用配置。
+- src/preferences.cpp、src/picker.cpp 和 src/app.rc 提供原生对话框。命令面板可按中文名称或英文标识筛选。src/shortcuts.hpp 维护 Ctrl+Shift 和 Ctrl+Alt 两组字母绑定，菜单与终端共用配置。
 - src/settings.cpp 按字段更新 TOML，保留注释和连接定义。替换文件前重读并检查范围与按键冲突。写权限不足时保留旧文件，其他窗口需要主动重载。
 - tests/core_tests.cpp 检查特殊字符、注释和快捷键冲突，tests/gui_tests.cpp 驱动原生设置与命令筛选并截图。
 
@@ -123,6 +129,7 @@ GUI、会话和终端核心均使用 C++20，系统 API 提供窗口、输入、
 Windows x64 构建及核心、GUI 集成测试在 GitHub Actions 执行。Windows 便携程序只需 my_cmd.exe，配置模板和许可证内嵌。发布时另附 Linux x64 musl 命令行客户端、两平台 UPX 版和 SHA-256 清单。
 
 ## Change Log
+- 2027-01-01 v0.14.0 增加分页设置、独立终端预览、行高和内边距、新标签目录继承与 31 项快捷键编辑，统一原生对话框配色。
 - 2027-01-01 v0.13.0 重组命令和菜单、分离窗格与选择器模块，增加按名称恢复关闭标签、路径跳转与目录历史。
 - 2026-12-31 v0.12.0 支持标签命名与固定、窗格查找与放大、复制分屏布局和当前目录操作，保留旧会话兼容性。
 - 2026-12-30 v0.11.0 支持按文件名定位、查找当前页、表格和源码高亮跳转、图片原始尺寸和鼠标位置缩放。

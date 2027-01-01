@@ -391,7 +391,7 @@ class Window {
         bool vertical=vk==VK_UP || vk==VK_DOWN;
         int sign=vk==VK_UP || vk==VK_LEFT ? -1 : 1;
         if (resize) {
-            if (tabs[current].options.zoomed) return notice(L"请先按 Ctrl+Alt+Z 还原分屏");
+            if (tabs[current].options.zoomed) return notice(L"请先还原分屏"+settings.keys.label(ZoomPane,L"    "));
             if (auto parent=tabs[current].root->ancestor(&active(),vertical)) {
                 parent->ratio=std::clamp(parent->ratio+sign*0.05f,0.1f,0.9f);
                 layout();
@@ -602,6 +602,11 @@ class Window {
         tabs.push_back({std::move(tree),pane,{}});
         focus(tabs.size()-1);
     }
+    void launchLocal(const std::wstring& command={}) {
+        std::filesystem::path start;
+        if (settings.inheritDirectory && !active().remote) start=active().cwd();
+        newTab(command,start);
+    }
     void openRemote(const Remote& remote) {
         newTab(remote.command());
         active().label=remote.label();
@@ -644,7 +649,7 @@ class Window {
     }
     void renameTab() {
         auto paneId=active().id;
-        auto name=editTabName(hwnd,tabs[current].options.name);
+        auto name=editTabName(hwnd,settings,tabs[current].options.name);
         if (!name || !IsWindow(hwnd)) return;
         for (auto& tab:tabs) if (tab.root->findPane(paneId)) {
             tab.options.name=std::move(*name);
@@ -799,7 +804,7 @@ class Window {
                 else if (!p.session) status=L"会话已结束    Enter 关闭";
                 else if (p.screen.offset()) status=L"历史记录    "+std::to_wstring(p.screen.offset())+L" / "+std::to_wstring(p.screen.historySize());
                 else if (p.selection) status=L"已选择文字"+settings.keys.label(Copy,L"    ");
-                else if (zoomed) status=L"窗格已放大    Ctrl+Alt+Z 还原分屏";
+                else if (zoomed) status=L"窗格已放大    还原分屏"+settings.keys.label(ZoomPane,L"    ");
                 else if (p.remote) status=p.label;
                 else status=L"本地    /    "+p.label;
             }
@@ -894,7 +899,7 @@ class Window {
                 return openRemote(settings.profiles[id-ProfileBase]);
             switch (id) {
             case Ssh: case Sftp:
-                if (auto remote=connectDialog(hwnd,settings.profiles,id==Sftp); remote && IsWindow(hwnd))
+                if (auto remote=connectDialog(hwnd,settings,settings.profiles,id==Sftp); remote && IsWindow(hwnd))
                     openRemote(*remote);
                 break;
             case ShowThemes: if (gallery.open) finishGallery(false); else showGallery(); break;
@@ -993,11 +998,11 @@ class Window {
                 setIntegration(id==RegisterShell);
                 notice(id==RegisterShell?L"已注册当前用户的资源管理器菜单和运行命令":L"已取消系统注册");
                 break;
-            case NewTab: newTab(); break;
-            case Cmd: newTab(defaultCmd()); break;
-            case PowerShell: newTab(powerShell(false)); break;
-            case Pwsh: newTab(powerShell(true)); break;
-            case Wsl: newTab(systemExe(L"wsl.exe")); break;
+            case NewTab: launchLocal(); break;
+            case Cmd: launchLocal(defaultCmd()); break;
+            case PowerShell: launchLocal(powerShell(false)); break;
+            case Pwsh: launchLocal(powerShell(true)); break;
+            case Wsl: launchLocal(systemExe(L"wsl.exe")); break;
             case Right: split(false); break;
             case Below: split(true); break;
             case NextPane: {
@@ -1071,7 +1076,7 @@ class Window {
             return true;
         }
         if (ctrl && alt && !shift && !pressed(VK_RMENU)) {
-            if (auto id=fixedShortcut(vk)) { action(id); return true; }
+            if (auto id=settings.keys.action(vk,true)) { action(id); return true; }
         }
         if (ctrl && !alt && !shift && vk=='V' && settings.ctrlVPaste &&
             !active().remote && !active().screen.alternate()) {
@@ -1616,7 +1621,8 @@ public:
                     KillTimer(hwnd,2);
                     runSearch(pressed(VK_SHIFT)?1:-1); continue;
                 }
-                if (msg.wParam=='C' && pressed(VK_MENU) && pressed(VK_CONTROL) && !pressed(VK_RMENU)) {
+                if (settings.keys.action(unsigned(msg.wParam),true)==CopyPicture && pressed(VK_MENU) &&
+                    pressed(VK_CONTROL) && !pressed(VK_SHIFT) && !pressed(VK_RMENU)) {
                     action(CopyPicture); continue;
                 }
                 if (msg.wParam=='C' && pressed(VK_MENU) && !pressed(VK_CONTROL)) { action(ToggleCase); continue; }

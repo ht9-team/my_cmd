@@ -35,6 +35,7 @@ class Renderer {
 public:
     Renderer();
     float cell=10, line=20, scale=1, gutter=12, bar=44, status=26;
+    bool fontFallback=false;
     void configure(const Settings& settings, UINT dpi);
     void begin(HWND window, uint32_t background,HDC print=nullptr,const SIZE* extent=nullptr);
     void rounded(Rect rect,float radius,uint32_t color,float alpha=1);

@@ -13,5 +13,4 @@ struct Command {
     bool enabled=true;
 };
 std::vector<Command> commands(const Settings& settings,const CommandState& state);
-unsigned fixedShortcut(unsigned vk);
 bool matchesTerms(std::wstring_view text,std::wstring_view query);

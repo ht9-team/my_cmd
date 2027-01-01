@@ -1,12 +1,15 @@
 #include "connect.hpp"
 #include "dialogs.h"
+#include "dialog_style.hpp"
 #include "settings.hpp"
 #include <commdlg.h>
 #include <stdexcept>
 
 namespace {
 struct Form {
-    const std::vector<Remote>& profiles;
+    std::vector<Remote> profiles;
+    Theme theme;
+    DialogStyle style;
     Remote remote;
     void populate(HWND dlg) const {
         SetDlgItemTextW(dlg,IDC_HOST,remote.host.c_str());
@@ -16,19 +19,14 @@ struct Form {
         SetDlgItemTextW(dlg,IDC_HOST_FINGERPRINT,remote.hostKey.c_str());
     }
     bool submit(HWND dlg) {
-        auto read=[&](int id) {
-            std::wstring text(GetWindowTextLengthW(GetDlgItem(dlg,id))+1,L'\0');
-            text.resize(GetDlgItemTextW(dlg,id,text.data(),int(text.size())));
-            return text;
-        };
-        auto host=read(IDC_HOST);
+        auto host=dialogText(dlg,IDC_HOST);
         if (remote.host!=host) remote.name.clear();
         remote.host=host;
-        remote.user=read(IDC_USER);
-        remote.identity=read(IDC_KEYFILE);
-        remote.hostKey=read(IDC_HOST_FINGERPRINT);
+        remote.user=dialogText(dlg,IDC_USER);
+        remote.identity=dialogText(dlg,IDC_KEYFILE);
+        remote.hostKey=dialogText(dlg,IDC_HOST_FINGERPRINT);
         remote.sftp=SendDlgItemMessageW(dlg,IDC_PROTOCOL,CB_GETCURSEL,0,0)==1;
-        auto port=read(IDC_PORT);
+        auto port=dialogText(dlg,IDC_PORT);
         if (port.empty() || port.size()>5 || port.find_first_not_of(L"0123456789")!=port.npos)
             throw std::runtime_error("请检查连接端口。");
         remote.port=std::stoi(port);
@@ -43,6 +41,7 @@ INT_PTR CALLBACK connectProc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp) {
     if (msg==WM_INITDIALOG) {
         form=reinterpret_cast<Form*>(lp);
         SetWindowLongPtrW(dlg,DWLP_USER,lp);
+        form->style.init(dlg,form->theme);
         auto add=[&](int id,const wchar_t* label) {
             SendDlgItemMessageW(dlg,id,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label));
         };
@@ -56,7 +55,8 @@ INT_PTR CALLBACK connectProc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp) {
         SetFocus(GetDlgItem(dlg,IDC_HOST));
         return FALSE;
     }
-    if (msg!=WM_COMMAND || !form) return FALSE;
+    if (!form) return FALSE;
+    if (msg!=WM_COMMAND) return form->style.control(msg,wp,lp);
     try {
         switch(LOWORD(wp)) {
         case IDC_PROFILE:
@@ -87,8 +87,8 @@ INT_PTR CALLBACK connectProc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp) {
     return FALSE;
 }
 }
-std::optional<Remote> connectDialog(HWND parent,const std::vector<Remote>& profiles,bool sftp) {
-    Form form{profiles,{}};
+std::optional<Remote> connectDialog(HWND parent,const Theme& theme,const std::vector<Remote>& profiles,bool sftp) {
+    Form form{profiles,theme,{},{}};
     form.remote.sftp=sftp;
     auto result=DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_CONNECT),parent,connectProc,
                                 reinterpret_cast<LPARAM>(&form));

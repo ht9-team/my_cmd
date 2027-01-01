@@ -24,19 +24,32 @@ static void commandCatalog() {
     std::swap(settings.keys.letters[0],settings.keys.letters[1]);
     auto list=commands(settings,{});
     std::set<unsigned> ids;
-    int fixed=0;
+    int altCount=0;
     for (const auto& c:list) {
         CHECK(ids.insert(c.id).second && !c.title.empty() && !c.group.empty());
         if (c.keys.starts_with(L"Ctrl+Alt+")) {
-            CHECK(fixedShortcut(c.keys.back())==c.id);
-            ++fixed;
+            CHECK(settings.keys.action(c.keys.back(),true)==c.id);
+            ++altCount;
         }
         if (c.id==NewTab) CHECK(c.keys==L"Ctrl+Shift+J");
         if (c.id==ZoomPane || c.id==RecentTabs || c.id==ReopenTab) CHECK(!c.enabled);
         if (c.id==PickPreview) CHECK(c.keys.empty());
     }
     for (auto& b:bindings) CHECK(ids.contains(b.action));
-    CHECK(fixed==17 && !fixedShortcut('B') && fixedShortcut('H')==RecentTabs);
+    CHECK(altCount==17 && !settings.keys.action('B',true) && settings.keys.action('H',true)==RecentTabs);
+    CHECK(std::size(bindings)==31);
+    auto index=[](unsigned id) {
+        for (size_t i=0;i<std::size(bindings);++i) if (bindings[i].action==id) return i;
+        throw std::runtime_error("Missing binding");
+    };
+    auto& keys=settings.keys;
+    CHECK(keys.action('F')==SearchBuffer && keys.action('F',true)==SwitchPane);
+    CHECK(keys.assign(index(ZoomPane),L'F')==index(SwitchPane));
+    CHECK(keys.action('F')==SearchBuffer && keys.action('F',true)==ZoomPane && keys.action('Z',true)==SwitchPane);
+    CHECK(!keys.assign(index(SwitchPane),0) && !keys.action('Z',true) && keys.label(SwitchPane).empty());
+    CHECK(keys.assign(index(SwitchPane),L'F')==index(ZoomPane) && keys.label(ZoomPane).empty());
+    CHECK(!keys.assign(index(ZoomPane),L'B') && keys.action('B')==Browse);
+    keys.validate();
     CommandState state;
     state.pinned=state.zoomed=state.split=state.remote=state.closed=true;
     for (const auto& c:commands(settings,state)) {
@@ -61,6 +74,8 @@ static void commandCatalog() {
     CHECK(GetSubMenu(popup,3) && GetSubMenu(popup,4) && GetSubMenu(popup,5));
     CHECK((GetMenuState(GetSubMenu(popup,4),CopyDirectory,MF_BYCOMMAND)&MF_GRAYED)!=0);
     CHECK(GetMenuState(GetSubMenu(popup,4),RecentTabs,MF_BYCOMMAND)==MF_ENABLED);
+    CHECK(GetMenuStringW(GetSubMenu(popup,4),ZoomPane,label,128,MF_BYCOMMAND)>0);
+    CHECK(std::wstring_view(label).ends_with(L"Ctrl+Alt+B"));
     DestroyMenu(popup);
     std::cout<<"Shared command labels, native submenus, remapped keys, visibility and Unicode terms OK\n";
 }
@@ -303,7 +318,11 @@ static void preferences(const std::filesystem::path& path) {
     const std::string tail="# 保留连接\r\n[[remote]]\r\nname='Work'\r\nhost='example.org'\r\n";
     std::ofstream(path,std::ios::binary)<<"\xef\xbb\xbf"<<"font_size = 17  # size\r\n"<<tail;
     auto before=loadSettings(path);
+    CHECK(before.lineHeight==132 && before.padding==13 && !before.inheritDirectory);
     auto updated=before;
+    updated.lineHeight=200;
+    updated.padding=0;
+    updated.inheritDirectory=true;
     updated.size=20;
     updated.cursorShape=CursorShape::underline;
     updated.cursorBlink=true;
@@ -315,11 +334,15 @@ static void preferences(const std::filesystem::path& path) {
     updated.defaultWorkspace=L"C:\\开发\\默认.toml";
     std::swap(updated.keys.letters[0],updated.keys.letters[5]);
     updated.keys.letters[1]=0;
+    for (size_t i=0;i<std::size(bindings);++i) if (bindings[i].action==ZoomPane)
+        CHECK(updated.keys.assign(i,L'F').has_value());
     savePreferences(path,before,updated);
     auto actual=loadSettings(path);
     CHECK(actual.profiles.size()==1 && actual.size==20 && actual.font==updated.font);
     CHECK(actual.shell==updated.shell && actual.defaultWorkspace==updated.defaultWorkspace);
-    CHECK(actual.copyOnSelect && !actual.ctrlOPreview);
+    CHECK(actual.copyOnSelect && !actual.ctrlOPreview && actual.inheritDirectory);
+    CHECK(actual.lineHeight==200 && actual.padding==0);
+    CHECK(actual.keys.action('F',true)==ZoomPane && actual.keys.action('Z',true)==SwitchPane);
     CHECK(actual.cursorShape==CursorShape::underline && actual.cursorBlink && !actual.colorEmoji);
     CHECK(actual.keys.action('P')==CommandPalette && actual.keys.action('J')==NextPane && !actual.keys.action('T'));
     std::ifstream in(path,std::ios::binary);
@@ -330,6 +353,39 @@ static void preferences(const std::filesystem::path& path) {
     bool rejected=false;
     try { savePreferences(path,actual,updated); } catch (const std::exception&) { rejected=true; }
     CHECK(rejected && !loadSettings(path).keys.action('T'));
+    std::ofstream(path,std::ios::binary)<<"\xef\xbb\xbf"<<"theme = 'My Cmd' # 主题\r\n"
+        "background = '#123456'\r\nfont = '中文字体' # 保留\r\nline_height = 100\r\npadding = 40\r\n"
+        "key_zoom_pane = 'b'\r\nkey_switch_pane = ''\r\n"<<tail;
+    before=loadSettings(path);
+    CHECK(before.background==themes.front().background && before.custom.background==0x123456);
+    CHECK(before.lineHeight==100 && before.padding==40 && before.keys.action('B',true)==ZoomPane);
+    CHECK(!before.keys.action('F',true));
+    updated=before;
+    updated.name=L"";
+    updated.font=L"Consolas";
+    updated.keys=Shortcuts{};
+    updated.lineHeight=155;
+    updated.padding=9;
+    savePreferences(path,before,updated);
+    actual=loadSettings(path);
+    CHECK(!*actual.name && actual.background==0x123456 && actual.font==updated.font);
+    CHECK(actual.keys.action('Z',true)==ZoomPane && actual.keys.action('F',true)==SwitchPane);
+    CHECK(actual.lineHeight==155 && actual.padding==9 && actual.profiles.size()==1);
+    std::ifstream input(path,std::ios::binary);
+    std::string edited(std::istreambuf_iterator<char>(input),{});
+    CHECK(edited.ends_with(tail) && edited.find("# 保留\r\n")!=edited.npos && edited.find("# 主题\r\n")!=edited.npos);
+    input.close();
+    saveTheme(path,themes.back());
+    auto light=loadSettings(path);
+    CHECK(light.background==themes.back().background && light.custom.background==0x123456);
+    for (auto bad:{"line_height = 99","line_height = 201","padding = -1","padding = 41",
+                  "inherit_directory = 'yes'","key_zoom_pane = 'n'","key_zoom_pane = '12'"}) {
+        std::ofstream(path,std::ios::binary)<<bad;
+        bool invalid=false;
+        try { (void)loadSettings(path); } catch (const std::exception&) { invalid=true; }
+        CHECK(invalid);
+    }
+    std::cout<<"Grouped shortcuts, layout bounds, theme fallback and batch TOML edits OK\n";
     std::filesystem::remove(path);
 }
 static void documents(const std::filesystem::path& path) {
@@ -515,7 +571,14 @@ static void checkThumbnailPixels(const Screen& screen) {
     Settings settings;
     Rect area{0.25f,0.25f,float(size.cx),float(size.cy)};
     for (UINT dpi:{96,120,144,168,192}) {
+        Settings custom;
+        custom.font=L"My Cmd Missing Font For Test";
+        custom.lineHeight=200;
+        custom.padding=7;
+        renderer.configure(custom,dpi);
+        CHECK(renderer.fontFallback && renderer.line>=32*dpi/96.f && renderer.gutter==std::ceil(7*dpi/96.f));
         renderer.configure(settings,dpi);
+        CHECK(renderer.gutter==std::ceil(13*dpi/96.f));
         renderer.begin(nullptr,settings.background,dib.dc,&size);
         renderer.paint(screen,area,settings,false,std::nullopt,true);
         renderer.end(nullptr);

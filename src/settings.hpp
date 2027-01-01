@@ -13,11 +13,12 @@ inline constexpr const wchar_t* cursorNames[]={L"bar",L"block",L"underline"};
 struct Settings : Theme {
     Settings() : Theme(themes.front()) {}
     Shortcuts keys;
+    Theme custom=themes.front();
     std::wstring shell, font = L"Cascadia Mono";
     std::filesystem::path defaultWorkspace;
     std::vector<Remote> profiles;
-    bool copyOnSelect=false;
-    int size = 16, history = 5000;
+    bool copyOnSelect=false,inheritDirectory=false;
+    int size=16,history=5000,lineHeight=132,padding=13;
     bool ctrlOPreview=true,ctrlVPaste=true,restoreSessions=true;
     CursorShape cursorShape=CursorShape::bar;
     bool cursorBlink=false,colorEmoji=true;

@@ -23,15 +23,6 @@ std::string utf8(std::wstring_view text) {
     WideCharToMultiByte(CP_UTF8, 0, text.data(), int(text.size()), result.data(), n, nullptr, nullptr);
     return result;
 }
-void Shortcuts::validate() const {
-    bool used[26]{};
-    for (auto c:letters) {
-        if (!c) continue;
-        if (c<L'A' || c>L'Z' || used[c-L'A'])
-            throw std::runtime_error("快捷键需要使用不同的 A 到 Z 字母，留空可取消绑定");
-        used[c-L'A']=true;
-    }
-}
 Settings loadSettings(const std::filesystem::path& path) {
     Settings result;
     if (!std::filesystem::exists(path)) return result;
@@ -77,6 +68,7 @@ Settings loadSettings(const std::filesystem::path& path) {
     result.shell = wide(shell);
     result.font = wide(font);
     read("copy_on_select",result.copyOnSelect);
+    read("inherit_directory",result.inheritDirectory);
     read("ctrl_o_preview",result.ctrlOPreview);
     read("ctrl_v_paste",result.ctrlVPaste);
     read("restore_sessions",result.restoreSessions);
@@ -124,12 +116,17 @@ Settings loadSettings(const std::filesystem::path& path) {
     }
     number("font_size", result.size, 10, 40);
     number("scrollback", result.history, 0, 20000);
+    number("line_height",result.lineHeight,100,200);
+    number("padding",result.padding,0,40);
     color("background", result.background);
     color("foreground", result.foreground);
     color("accent", result.accent);
     std::string theme;
     read("theme",theme);
+    result.custom=result;
     if (!theme.empty()) static_cast<Theme&>(result)=findTheme(wide(theme));
+    else if (config.contains("theme") || config.contains("background") || config.contains("foreground") || config.contains("accent"))
+        result.name=L"";
     return result;
 }
 
@@ -149,29 +146,38 @@ static void saveValues(const std::filesystem::path& path,const Changes& changes)
         source=resource(IDR_DEFAULT_SETTINGS);
     }
     const size_t bom=source.starts_with("\xef\xbb\xbf")?3:0;
+    std::vector<size_t> lines{bom};
+    for (size_t i=bom;i<source.size();++i) if (source[i]=='\n') lines.push_back(i+1);
     auto offset=[&](toml::source_position pos) {
-        size_t i=bom;
-        for (uint32_t n=1;n<pos.line;++n) {
-            auto end=source.find('\n',i);
-            if (end==source.npos) throw std::runtime_error("Invalid TOML source range");
-            i=end+1;
-        }
+        if (!pos.line || pos.line>lines.size()) throw std::runtime_error("Invalid TOML source range");
+        size_t i=lines[pos.line-1];
         for (uint32_t n=1;n<pos.column && i<source.size();++n) {
             ++i;
             while (i<source.size() && (source[i]&0xc0)==0x80) ++i;
         }
         return i;
     };
+    // All ranges refer to the original UTF-8 document. Apply them backwards
+    // so changing a value never shifts any unprocessed byte offsets.
+    auto table=toml::parse(source);
+    struct Patch { size_t begin,end; std::string_view value; };
+    std::vector<Patch> patches;
+    std::string additions;
+    const char* newline=source.find("\r\n")!=source.npos?"\r\n":"\n";
     for (const auto& [name,literal]:changes) {
-        auto table=toml::parse(source);
         if (auto item=table.get(name)) {
-            auto start=offset(item->source().begin),end=offset(item->source().end);
-            source.replace(start,end-start,literal);
-        } else {
-            source.insert(bom,name+" = "+literal+(source.find("\r\n")!=source.npos?"\r\n":"\n"));
-        }
+            const auto& range=item->source();
+            patches.push_back({offset(range.begin),offset(range.end),literal});
+        } else additions+=name+" = "+literal+newline;
     }
-    (void)toml::parse(source);
+    std::sort(patches.begin(),patches.end(),[](auto& a,auto& b){return a.begin>b.begin;});
+    size_t limit=source.size();
+    for (const auto& patch:patches) {
+        if (patch.end>limit || patch.begin>=patch.end) throw std::runtime_error("Invalid TOML patch range");
+        source.replace(patch.begin,patch.end-patch.begin,patch.value);
+        limit=patch.begin;
+    }
+    source.insert(bom,additions);
     auto temp=path;
     temp+=L"."+std::to_wstring(GetCurrentProcessId())+L"."+std::to_wstring(GetTickCount64())+L".tmp";
     HANDLE h=CreateFileW(temp.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
@@ -207,12 +213,16 @@ void savePreferences(const std::filesystem::path& path,const Settings& before,co
         if (a!=b) changes.emplace_back(name,b?"true":"false");
     };
     if (updated.size!=before.size) changes.emplace_back("font_size",std::to_string(updated.size));
+    if (updated.lineHeight!=before.lineHeight) changes.emplace_back("line_height",std::to_string(updated.lineHeight));
+    if (updated.padding!=before.padding) changes.emplace_back("padding",std::to_string(updated.padding));
+    string("theme",before.name,updated.name);
     if (updated.history!=before.history) changes.emplace_back("scrollback",std::to_string(updated.history));
     string("font",before.font,updated.font);
     string("shell",before.shell,updated.shell);
     string("default_workspace",before.defaultWorkspace.wstring(),updated.defaultWorkspace.wstring());
     flag("restore_sessions",before.restoreSessions,updated.restoreSessions);
     flag("copy_on_select",before.copyOnSelect,updated.copyOnSelect);
+    flag("inherit_directory",before.inheritDirectory,updated.inheritDirectory);
     flag("ctrl_o_preview",before.ctrlOPreview,updated.ctrlOPreview);
     flag("ctrl_v_paste",before.ctrlVPaste,updated.ctrlVPaste);
     flag("cursor_blink",before.cursorBlink,updated.cursorBlink);

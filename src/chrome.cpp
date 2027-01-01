@@ -44,7 +44,7 @@ void Chrome::layout(const Renderer& r,float width,size_t current,size_t total,bo
     if (!search) {
         float x=tabStart+count*tabWidth+3*s;
         button(x,NewTab,Icon::Plus,L"新建标签页");
-        if (count<total) button(x+unit,SwitchPane,Icon::Tabs,L"查找标签和窗格    Ctrl+Alt+F");
+        if (count<total) button(x+unit,SwitchPane,Icon::Tabs,L"查找标签和窗格");
         else button(x+unit,LaunchMenu,Icon::Down,L"新建终端与连接");
     }
 }

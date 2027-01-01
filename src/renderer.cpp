@@ -28,7 +28,7 @@ Renderer::Ptr<IDWriteTextFormat> Renderer::format(const wchar_t* name, float siz
 }
 void Renderer::configure(const Settings& settings, UINT dpi) {
     scale = dpi/96.f;
-    gutter = std::ceil(13*scale);
+    gutter = std::ceil(settings.padding*scale);
     bar = std::ceil(44*scale);
     status = std::ceil(26*scale);
     float size = settings.size*scale;
@@ -37,6 +37,7 @@ void Renderer::configure(const Settings& settings, UINT dpi) {
     UINT32 index;
     BOOL found;
     check(collection->FindFamilyName(settings.font.c_str(),&index,&found));
+    fontFallback=!found;
     auto name = found ? settings.font.c_str() : L"Consolas";
     regular = format(name,size,false);
     bold = format(name,size,true);
@@ -65,7 +66,7 @@ void Renderer::configure(const Settings& settings, UINT dpi) {
     float narrow=measure(L"i").width,wide=measure(L"W").width;
     fixedPitch=std::abs(narrow-wide)<0.01f && std::abs(digit.width-wide)<0.01f;
     cell=std::max({1.f,digit.width,wide});
-    line=std::ceil(std::max(digit.height,size*1.32f));
+    line=std::ceil(std::max(digit.height,size*(settings.lineHeight/100.f)));
 }
 void Renderer::begin(HWND window,uint32_t background,HDC print,const SIZE* extent) {
     RECT rc{};

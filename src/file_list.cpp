@@ -1,4 +1,5 @@
 #include "file_list.hpp"
+#include "locations.hpp"
 #include <algorithm>
 #include <cwchar>
 #include <stdexcept>
@@ -36,14 +37,13 @@ int orderFiles(std::vector<FileItem>& items,FileOrder order,const fs::path& sele
     for (int i=0;i<int(items.size());++i) {
         const auto& path=items[i].path;
         if (path==selected) return i;
-        if (fallback<0 && CompareStringOrdinal(path.c_str(),-1,selected.c_str(),-1,TRUE)==CSTR_EQUAL) fallback=i;
+        if (fallback<0 && sameLocation(path,selected)) fallback=i;
     }
     return fallback;
 }
 FolderContents listFolder(const fs::path& requested,const fs::path& focus,FileOrder order,
                           const std::atomic_size_t& sequence,size_t ticket) {
-    auto path=fs::absolute(requested).lexically_normal();
-    if (path!=path.root_path() && !path.has_filename()) path=path.parent_path();
+    auto path=normalizedLocation(fs::absolute(requested));
     WIN32_FILE_ATTRIBUTE_DATA attr{};
     if (!GetFileAttributesExW(path.c_str(),GetFileExInfoStandard,&attr))
         throw std::runtime_error("文件不存在或无法访问");
@@ -91,7 +91,13 @@ std::wstring modifiedText(uint64_t stamp,bool compact) {
     SYSTEMTIME time{},local{};
     if (!stamp || !FileTimeToSystemTime(&utc,&time) || !SystemTimeToTzSpecificLocalTime(nullptr,&time,&local)) return {};
     wchar_t text[32]{};
-    if (compact) swprintf_s(text,L"%02u-%02u",local.wMonth,local.wDay);
-    else swprintf_s(text,L"%04u-%02u-%02u %02u:%02u",local.wYear,local.wMonth,local.wDay,local.wHour,local.wMinute);
+    if (compact) {
+        SYSTEMTIME today{};
+        GetLocalTime(&today);
+        if (local.wYear==today.wYear && local.wMonth==today.wMonth && local.wDay==today.wDay)
+            swprintf_s(text,L"%02u:%02u",local.wHour,local.wMinute);
+        else if (local.wYear==today.wYear) swprintf_s(text,L"%02u-%02u",local.wMonth,local.wDay);
+        else swprintf_s(text,L"%04u-%02u",local.wYear,local.wMonth);
+    } else swprintf_s(text,L"%04u-%02u-%02u %02u:%02u",local.wYear,local.wMonth,local.wDay,local.wHour,local.wMinute);
     return text;
 }

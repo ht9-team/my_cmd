@@ -12,7 +12,7 @@ struct Picker {
     std::wstring_view seed;
     bool* matchCase;
     Theme theme;
-    unsigned limit;
+    unsigned limit,preferred;
     DialogFilter input;
     PickerRows rows;
     DialogStyle style;
@@ -48,14 +48,16 @@ struct Picker {
         SendMessageW(list,WM_SETREDRAW,FALSE,0);
         SendMessageW(list,LB_RESETCONTENT,0,0);
         rows=std::move(next);
+        WPARAM selection=0;
         for (auto& row:rows) {
             // Keep complete names in the native list for assistive technology.
             auto text=row.group+L"  "+row.title+L"  "+row.detail;
             auto i=SendMessageW(list,LB_ADDSTRING,0,reinterpret_cast<LPARAM>(text.c_str()));
             if (i<0 || SendMessageW(list,LB_SETITEMDATA,WPARAM(i),row.id)==LB_ERR)
                 throw std::runtime_error("无法显示结果");
+            if (preferred && row.id==preferred && query.empty()) selection=WPARAM(i);
         }
-        if (!rows.empty()) SendMessageW(list,LB_SETCURSEL,0,0);
+        if (!rows.empty()) SendMessageW(list,LB_SETCURSEL,selection,0);
         SendMessageW(list,WM_SETREDRAW,TRUE,0);
         ShowWindow(list,rows.empty()?SW_HIDE:SW_SHOWNA);
         InvalidateRect(list,nullptr,TRUE);
@@ -138,8 +140,8 @@ INT_PTR CALLBACK pickerProc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp) try {
 }
 
 unsigned showPicker(HWND parent,const Theme& theme,const wchar_t* title,const wchar_t* prompt,
-                    const PickerFilter& choices,std::wstring_view seed,bool* matchCase,const wchar_t* confirm,unsigned limit) {
-    Picker form{choices,title,prompt,confirm,seed,matchCase,theme,limit};
+                    const PickerFilter& choices,std::wstring_view seed,bool* matchCase,const wchar_t* confirm,unsigned limit,unsigned preferred) {
+    Picker form{choices,title,prompt,confirm,seed,matchCase,theme,limit,preferred};
     auto result=DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_COMMANDS),parent,pickerProc,
                                 reinterpret_cast<LPARAM>(&form));
     if (result==-1) throw std::runtime_error("无法打开筛选窗口");

@@ -482,10 +482,16 @@ static void directoryViews(const std::filesystem::path& root) {
     std::ofstream(b,std::ios::binary)<<"123456789";
     std::ofstream(c,std::ios::binary)<<"1234";
     std::atomic_size_t epoch=4;
-    auto listing=listFolder(dir,{},FileOrder::name,epoch,4);
+    auto listing=listFolder(dir/L"",{},FileOrder::name,epoch,4);
+    CHECK(listing.folder==dir);
     auto& items=listing.items;
     CHECK(items.size()==4 && items.front().directory && listing.index==3 && !listing.truncated);
     CHECK(items[1].path==a && items[1].bytes==4 && items[1].modified!=0 && !modifiedText(items[1].modified).empty());
+    FILETIME now{};
+    GetSystemTimeAsFileTime(&now);
+    auto stamp=(uint64_t(now.dwHighDateTime)<<32)|now.dwLowDateTime;
+    CHECK(modifiedText(stamp,true).find(L':')!=std::wstring::npos);
+    CHECK(modifiedText(stamp-400ull*24*60*60*10000000,true).size()==7);
     CHECK(listFolder(dir,{},FileOrder::name,epoch,3).items.empty());
     CHECK(listFolder(dir/L"src",{},FileOrder::name,epoch,4).index==-1);
     auto chosen=listFolder(a,{},FileOrder::reverseName,epoch,4);
@@ -508,6 +514,9 @@ static void directoryViews(const std::filesystem::path& root) {
     setFavorite(dir/L"src"/L"..",true);
     auto folders=favoriteFolders();
     CHECK(folders.size()==2 && folders[0]==dir && folders[1]==dir/L"src");
+    CHECK(containsLocation(folders,dir/L"sRc"/L""));
+    CHECK(normalizedLocation(dir/L"src"/L".")==dir/L"src");
+    CHECK(normalizedLocation(dir.root_path())==dir.root_path());
     HANDLE busy=CreateFileW((localRoot()/L"Favorites.lock").c_str(),GENERIC_WRITE,0,nullptr,
                             CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
     CHECK(busy!=INVALID_HANDLE_VALUE);

@@ -91,7 +91,8 @@ std::wstring workspaceAction(HWND owner,unsigned action,const Settings& settings
     return L"正在打开 "+path.stem().wstring()+L"    "+std::to_wstring(windows.size())+L" 个窗口";
 }
 
-fs::path chooseFavorite(HWND owner,const Theme& theme,const fs::path& current) {
+fs::path chooseFavorite(HWND owner,const Theme& theme,const fs::path& raw) {
+    auto current=normalizedLocation(raw);
     auto paths=favoriteFolders();
     bool canAdd=!current.empty() && !containsLocation(paths,current);
     constexpr unsigned add=1001,remove=1002;

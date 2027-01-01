@@ -168,8 +168,9 @@ void Browser::chooseOrder() try {
                     rows.push_back({unsigned(i+1),orderNames[i],labels[i],i==size_t(order)?L"当前":L""});
             }
             return rows;
-        },{},nullptr,L"排序");
+        },{},nullptr,L"排序",256,unsigned(order)+1);
     if (!open || revision!=stamp || !chosen || chosen>std::size(orderNames)) return;
+    if (order==FileOrder(chosen-1)) return;
     order=FileOrder(chosen-1);
     index=orderFiles(items,order,selected);
     hover=-1;

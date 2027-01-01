@@ -15,13 +15,13 @@ fs::path localRoot() {
     if (!n || n>=32768) throw std::runtime_error("无法获取本机用户目录");
     return fs::path(local)/L"MyCmd";
 }
-namespace {
-constexpr size_t MaxFavorites=128,MaxFileSize=2*1024*1024;
-fs::path normalized(fs::path path) {
+fs::path normalizedLocation(fs::path path) {
     path=path.lexically_normal();
     if (!path.has_filename() && path!=path.root_path()) path=path.parent_path();
     return path;
 }
+namespace {
+constexpr size_t MaxFavorites=128,MaxFileSize=2*1024*1024;
 struct WriteLock {
     HANDLE handle;
     ~WriteLock() { if (handle!=INVALID_HANDLE_VALUE) CloseHandle(handle); }
@@ -39,7 +39,7 @@ Locations readLocations(const fs::path& file) {
     for (const auto& entry:*entries) {
         auto value=entry.value_exact<std::string>();
         if (!value || value->find('\0')!=value->npos) throw std::runtime_error("收藏路径无效");
-        auto path=normalized(wide(*value));
+        auto path=normalizedLocation(wide(*value));
         if (!path.is_absolute()) throw std::runtime_error("收藏路径需要使用绝对路径");
         if (!containsLocation(result,path)) result.push_back(std::move(path));
     }
@@ -50,7 +50,8 @@ bool sameLocation(const fs::path& a,const fs::path& b) {
     return CompareStringOrdinal(a.c_str(),-1,b.c_str(),-1,TRUE)==CSTR_EQUAL;
 }
 bool containsLocation(const Locations& paths,const fs::path& path) {
-    return std::any_of(paths.begin(),paths.end(),[&](const auto& item){return sameLocation(item,path);});
+    auto key=normalizedLocation(path);
+    return std::any_of(paths.begin(),paths.end(),[&](const auto& item){return sameLocation(item,key);});
 }
 Locations favoriteFolders() {
     return readLocations(localRoot()/L"Favorites.toml");
@@ -58,7 +59,7 @@ Locations favoriteFolders() {
 void setFavorite(const fs::path& folder,bool saved) {
     if (!folder.is_absolute() || folder.native().find(L'\0')!=std::wstring::npos)
         throw std::runtime_error("请选择有效的目录");
-    auto path=normalized(folder);
+    auto path=normalizedLocation(folder);
     auto root=localRoot();
     fs::create_directories(root);
     // Serialize the complete read/modify/replace operation across windows.
@@ -83,7 +84,7 @@ void setFavorite(const fs::path& folder,bool saved) {
 }
 Locations namedWorkspaces(const fs::path& startup) {
     Locations result;
-    if (!startup.empty()) result.push_back(normalized(startup));
+    if (!startup.empty()) result.push_back(normalizedLocation(startup));
     auto first=result.size();
     // Do not parse bundles, follow saved directories or access the startup
     // location until the user has confirmed which workspace to launch.

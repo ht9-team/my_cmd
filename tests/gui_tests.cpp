@@ -7,6 +7,7 @@
 #include <cwchar>
 #include <cstring>
 #include <array>
+#include <chrono>
 #include <algorithm>
 #include <fstream>
 #include <iostream>
@@ -1025,6 +1026,10 @@ static void checkViewer(const wchar_t* exe) {
         for (int i=0;i<60000;++i) log<<"event "<<i<<"    中文  path=src/preview.cpp\r\n";
     }
     fs::copy_file("src/preview.cpp",dir/L"viewer.cpp",fs::copy_options::overwrite_existing);
+    auto now=fs::file_time_type::clock::now();
+    fs::last_write_time(dir/L"themes.png",now-std::chrono::hours(35));
+    fs::last_write_time(dir/L"viewer.cpp",now-std::chrono::minutes(32));
+    fs::last_write_time(dir/L"README.md",now-std::chrono::minutes(17));
     App app;
     app.launch(exe,L"--view \""+(dir/L"README.md").wstring()+L"\"");
     MoveWindow(app.window,5,5,1020,750,TRUE);
@@ -1107,12 +1112,16 @@ static void checkViewer(const wchar_t* exe) {
         PostMessageW(dlg,WM_COMMAND,IDOK,0);
         app.wait([&]{return !IsWindow(dlg);},"Confirm navigation picker");
     };
-    auto sortBy=[&](const wchar_t* query,bool screenshot=false) {
+    LRESULT activeOrder=0;
+    auto sortBy=[&](const wchar_t* query,LRESULT target,bool screenshot=false) {
         click(px(65),71);
         auto dlg=picker("Open file sort picker");
         if (SendDlgItemMessageW(dlg,IDC_RESULTS,LB_GETCOUNT,0,0)!=6) throw std::runtime_error("Missing sort order");
+        if (SendDlgItemMessageW(dlg,IDC_RESULTS,LB_GETCURSEL,0,0)!=activeOrder)
+            throw std::runtime_error("Sort picker must focus the active order");
         if (screenshot) capture(dlg,"file-order.bmp");
         confirm(dlg,query);
+        activeOrder=target;
     };
     int side=int(std::clamp(client.right*0.24f,214.f*dpi/96,300.f*dpi/96)+0.5f);
     int originalColor=capture(app.window,nullptr,3,px(97));
@@ -1147,10 +1156,20 @@ static void checkViewer(const wchar_t* exe) {
         other.wait([&]{return other.caption().find(L"README.md")!=std::wstring::npos;},
                    "Open favorite from another process");
     }
-    sortBy(L"modified newest",true);
+    {
+        App same;
+        same.launch(exe,L"--here \""+dir.wstring()+L"\"");
+        auto dlg=actionDialog(same,FavoriteFolders,IDC_QUERY);
+        if (SendDlgItemMessageW(dlg,IDC_RESULTS,LB_GETCOUNT,0,0)!=2)
+            throw std::runtime_error("Favorite duplicated for the current terminal folder");
+        PostMessageW(dlg,WM_COMMAND,IDCANCEL,0);
+        same.wait([&]{return !IsWindow(dlg);},"Current directory bookmark deduplicated");
+    }
+    sortBy(L"modified newest",2,true);
     ready(L"README.md");
     capture(app.window,"by-date.bmp");
-    sortBy(L"name asc");
+    sortBy(L"modified oldest",3);
+    sortBy(L"name asc",0);
     std::cout<<"Resizable and collapsible file sidebar, sort picker and shared favorites OK\n";
     press(VK_END);
     capture(app.window,"embedded.bmp");
@@ -1169,9 +1188,9 @@ static void checkViewer(const wchar_t* exe) {
     press(VK_F4);
     ready(L"源码");
     capture(app.window,"source.bmp");
-    sortBy(L"name desc");
+    sortBy(L"name desc",1);
     ready(L"源码");
-    sortBy(L"name asc");
+    sortBy(L"name asc",0);
     ready(L"源码");
     location(dir.c_str(),true);
     ready(L"源码");
@@ -1203,14 +1222,14 @@ static void checkViewer(const wchar_t* exe) {
     press('1');
     ready(L"100%");
     capture(app.window,"actual-size.bmp");
-    sortBy(L"size largest");
+    sortBy(L"size largest",4);
     ready(L"100%");
     capture(app.window,"by-size.bmp");
     press(VK_UP);
     ready(L"trace.log [1/");
     press(VK_DOWN);
     ready(L"themes.png");
-    sortBy(L"name asc");
+    sortBy(L"name asc",0);
     press('1');
     ready(L"100%");
     press('0');
@@ -1226,9 +1245,9 @@ static void checkViewer(const wchar_t* exe) {
     press(VK_F8);
     ready(L"trace.log [2/");
     if (app.caption().find(L"匹配")!=std::wstring::npos) throw std::runtime_error("Stale page match");
-    sortBy(L"size smallest");
+    sortBy(L"size smallest",5);
     ready(L"trace.log [2/");
-    sortBy(L"name asc");
+    sortBy(L"name asc",0);
     ready(L"trace.log [2/");
     press(VK_F5);
     ready(L"trace.log [2/");

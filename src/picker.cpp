@@ -15,6 +15,7 @@ struct Picker {
     Theme theme;
     unsigned limit;
     WNDPROC original=nullptr;
+    bool composing=false;
     PickerRows rows;
     COLORREF panel=0,field=0,ink=0,muted=0,accent=0,selected=0,highlight=0,onAccent=0;
     HBRUSH background=nullptr,input=nullptr;
@@ -39,6 +40,39 @@ struct Picker {
             BOOL dark=!theme.light();
             DwmSetWindowAttribute(dlg,20,&dark,sizeof(dark));
             DwmSetWindowAttribute(dlg,35,&panel,sizeof(panel));
+        }
+    }
+    void layout(HWND dlg) const {
+        auto list=GetDlgItem(dlg,IDC_RESULTS);
+        RECT client{},box{};
+        GetClientRect(list,&client);
+        GetWindowRect(list,&box);
+        // Fit ten complete rows to the actual dialog font and scaling.
+        int height=std::max(1,int(client.bottom)/10);
+        SendMessageW(list,LB_SETITEMHEIGHT,0,height);
+        SetWindowPos(list,nullptr,0,0,box.right-box.left,box.bottom-box.top-client.bottom+10*height,
+                     SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
+        auto margin=MulDiv(10,GetDpiForWindow(dlg),96);
+        SendDlgItemMessageW(dlg,IDC_QUERY,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(margin,margin));
+    }
+    RECT fieldBox(HWND dlg) const {
+        RECT box{};
+        GetWindowRect(GetDlgItem(dlg,IDC_QUERY),&box);
+        MapWindowPoints(nullptr,dlg,reinterpret_cast<POINT*>(&box),2);
+        InflateRect(&box,0,MulDiv(9,GetDpiForWindow(dlg),96));
+        return box;
+    }
+    void paintBackground(HWND dlg,HDC dc) const {
+        RECT client{};
+        GetClientRect(dlg,&client);
+        FillRect(dc,&client,background);
+        auto box=fieldBox(dlg);
+        FillRect(dc,&box,input);
+        if (GetFocus()==GetDlgItem(dlg,IDC_QUERY)) {
+            box.top=box.bottom-MulDiv(2,GetDpiForWindow(dlg),96);
+            auto old=SetDCBrushColor(dc,accent);
+            FillRect(dc,&box,reinterpret_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+            SetDCBrushColor(dc,old);
         }
     }
     void filter(HWND dlg) {
@@ -125,8 +159,11 @@ bool navigation(WPARAM key) {
 LRESULT CALLBACK queryProc(HWND edit,UINT msg,WPARAM wp,LPARAM lp) {
     auto dlg=GetParent(edit);
     auto form=reinterpret_cast<Picker*>(GetWindowLongPtrW(dlg,DWLP_USER));
+    if (msg==WM_IME_STARTCOMPOSITION) form->composing=true;
+    if (msg==WM_IME_ENDCOMPOSITION) form->composing=false;
     bool all=wp=='A' && (GetKeyState(VK_CONTROL)&0x8000);
     if (msg==WM_GETDLGCODE && (navigation(wp) || wp==VK_RETURN || all)) return DLGC_WANTMESSAGE;
+    if (form->composing) return CallWindowProcW(form->original,edit,msg,wp,lp);
     if (msg==WM_KEYDOWN && all) { SendMessageW(edit,EM_SETSEL,0,-1); return 0; }
     if (msg==WM_CHAR && (wp==VK_RETURN || wp==1)) return 0;
     if (msg==WM_KEYDOWN && wp==VK_RETURN) { PostMessageW(dlg,WM_COMMAND,IDOK,0); return 0; }
@@ -159,10 +196,9 @@ INT_PTR CALLBACK pickerProc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp) try {
         SetDlgItemTextW(dlg,IDOK,form->confirm);
         ShowWindow(GetDlgItem(dlg,IDC_FIND_CASE),form->matchCase?SW_SHOW:SW_HIDE);
         if (form->matchCase) CheckDlgButton(dlg,IDC_FIND_CASE,*form->matchCase);
-        SendDlgItemMessageW(dlg,IDC_RESULTS,LB_SETITEMHEIGHT,0,MulDiv(36,GetDpiForWindow(dlg),96));
+        form->layout(dlg);
         auto edit=GetDlgItem(dlg,IDC_QUERY);
         SendMessageW(edit,EM_SETLIMITTEXT,form->limit,0);
-        SendMessageW(edit,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(8,8));
         form->original=reinterpret_cast<WNDPROC>(SetWindowLongPtrW(edit,GWLP_WNDPROC,reinterpret_cast<LONG_PTR>(queryProc)));
         if (form->seed.empty()) form->filter(dlg);
         else {
@@ -174,6 +210,18 @@ INT_PTR CALLBACK pickerProc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp) try {
     auto form=reinterpret_cast<Picker*>(GetWindowLongPtrW(dlg,DWLP_USER));
     if (!form) return FALSE;
     switch (msg) {
+        case WM_DPICHANGED:
+            // Let the dialog manager scale the controls first.
+            PostMessageW(dlg,WM_APP+1,0,0);
+            return FALSE;
+        case WM_APP+1: form->layout(dlg); return TRUE;
+        case WM_ERASEBKGND: form->paintBackground(dlg,reinterpret_cast<HDC>(wp)); return TRUE;
+        case WM_LBUTTONDOWN: {
+            auto box=form->fieldBox(dlg);
+            if (!PtInRect(&box,{short(LOWORD(lp)),short(HIWORD(lp))})) return FALSE;
+            SetFocus(GetDlgItem(dlg,IDC_QUERY));
+            return TRUE;
+        }
         case WM_CTLCOLORDLG: return reinterpret_cast<INT_PTR>(form->background);
         case WM_CTLCOLORSTATIC: case WM_CTLCOLORBTN: case WM_CTLCOLOREDIT: case WM_CTLCOLORLISTBOX: {
             auto dc=reinterpret_cast<HDC>(wp);
@@ -191,6 +239,11 @@ INT_PTR CALLBACK pickerProc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp) try {
         default: return FALSE;
     }
     auto id=LOWORD(wp);
+    if (id==IDC_QUERY && (HIWORD(wp)==EN_SETFOCUS || HIWORD(wp)==EN_KILLFOCUS)) {
+        auto box=form->fieldBox(dlg);
+        InvalidateRect(dlg,&box,TRUE);
+        return TRUE;
+    }
     if ((id==IDC_QUERY && HIWORD(wp)==EN_CHANGE) || (id==IDC_FIND_CASE && HIWORD(wp)==BN_CLICKED)) {
         form->filter(dlg);
         return TRUE;

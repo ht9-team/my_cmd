@@ -81,7 +81,8 @@ void Browser::location() try {
             }
             return result;
         },current.native(),nullptr,L"打开",32767);
-    if (open && revision==stamp && id && id<=destinations.size()) browse(destinations[id-1]);
+    if (open && revision==stamp && id && id<=destinations.size() && destinations[id-1]!=folder)
+        browse(destinations[id-1]);
 } catch (const std::exception& e) { hint=wide(e.what()); }
 void Browser::parent() {
     if (!folder.empty() && folder!=folder.root_path()) browse(folder.parent_path(),folder);

@@ -404,6 +404,11 @@ static void preview(App& app,const wchar_t* exe) {
     app.wait([&]{return !IsWindow(preferences);},"Native preferences save");
     auto palette=dialog(CommandPalette,IDC_QUERY);
     if (capture(palette,"commands.bmp",3,3)!=0x10151F) throw std::runtime_error("Dark picker background");
+    RECT listArea{};
+    GetClientRect(GetDlgItem(palette,IDC_RESULTS),&listArea);
+    auto lineHeight=SendDlgItemMessageW(palette,IDC_RESULTS,LB_GETITEMHEIGHT,0,0);
+    if (lineHeight<=0 || listArea.bottom!=10*lineHeight) throw std::runtime_error("Partial command picker row");
+    std::cout<<"Ten full native picker rows OK"<<std::endl;
     auto row=[&]{return SendDlgItemMessageW(palette,IDC_RESULTS,LB_GETCURSEL,0,0);};
     SendDlgItemMessageW(palette,IDC_QUERY,WM_KEYDOWN,VK_NEXT,1);
     if (row()<2) throw std::runtime_error("Page down from query");
@@ -931,7 +936,9 @@ static void checkViewer(const wchar_t* exe) {
     press(VK_F4);
     ready(L"源码");
     capture(app.window,"source.bmp");
-    location(L"docs/说明 页面.txt",true);
+    location(dir.c_str(),true);
+    ready(L"源码");
+    location(L"docs/说明 页面.txt");
     ready(L"说明 页面.txt");
     capture(app.window,"nested.bmp");
     travel(XBUTTON1);

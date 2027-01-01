@@ -32,7 +32,7 @@ struct Options {
     void hint(HWND dlg) {
         invalid=0;
         SetDlgItemTextW(dlg,IDC_OPTIONS_INFO,page==IDC_APPEARANCE?L"预览仅显示草稿，保存后应用到当前窗口。":
-            page==IDC_STARTUP?L"启动时优先恢复会话，其次打开默认工作区。":L"↑ ↓ 选择    Page Up / Down 翻页    Enter 编辑字母");
+            page==IDC_STARTUP?L"Shift + 右键始终打开终端菜单。":L"↑ ↓ 选择    Page Up / Down 翻页    Enter 编辑字母");
     }
     void select(HWND dlg,int next) {
         page=next;
@@ -68,6 +68,8 @@ struct Options {
         CheckDlgButton(dlg,IDC_PASTEKEY,initial.ctrlVPaste);
         CheckDlgButton(dlg,IDC_OPENKEY,initial.ctrlOPreview);
         CheckDlgButton(dlg,IDC_INHERIT,initial.inheritDirectory);
+        CheckDlgButton(dlg,IDC_RIGHT_CLICK,initial.rightClickMenu);
+        CheckDlgButton(dlg,IDC_REMEMBER_LAYOUT,initial.rememberLayout);
         keys.init(dlg);
         select(dlg,IDC_APPEARANCE);
         ready=true;
@@ -92,6 +94,8 @@ struct Options {
         updated.ctrlVPaste=IsDlgButtonChecked(dlg,IDC_PASTEKEY)==BST_CHECKED;
         updated.ctrlOPreview=IsDlgButtonChecked(dlg,IDC_OPENKEY)==BST_CHECKED;
         updated.inheritDirectory=IsDlgButtonChecked(dlg,IDC_INHERIT)==BST_CHECKED;
+        updated.rightClickMenu=IsDlgButtonChecked(dlg,IDC_RIGHT_CLICK)==BST_CHECKED;
+        updated.rememberLayout=IsDlgButtonChecked(dlg,IDC_REMEMBER_LAYOUT)==BST_CHECKED;
         updated.keys=keys.value();
         savePreferences(appDirectory()/L"settings.toml",initial,updated);
         EndDialog(dlg,IDOK);

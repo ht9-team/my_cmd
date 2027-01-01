@@ -3,8 +3,8 @@
 #include <cmath>
 
 namespace {
-std::wstring metadata(const FileItem& item,FileOrder order) {
-    if (order==FileOrder::oldest || order==FileOrder::newest) return modifiedText(item.modified,true);
+std::wstring metadata(const FileItem& item,FileOrder sort) {
+    if (sort==FileOrder::oldest || sort==FileOrder::newest) return modifiedText(item.modified,true);
     return item.directory?L"":fileSizeText(item.bytes);
 }
 }
@@ -12,19 +12,19 @@ void Browser::drawNavigation(Renderer& r,const Settings& t,float top,float bar,f
     float s=scale,w=area.w,h=area.h;
     bool narrow=w<660*s,compact=w<510*s,tiny=w<410*s;
     float adaptive=narrow?std::min(166*s,w*0.34f):std::clamp(w*0.24f,214*s,300*s);
-    float side=preferredWidth?std::clamp(preferredWidth*s,110*s,std::max(110*s,w*0.58f)):adaptive;
-    side=hidden?0.f:std::round(side);
+    float side=view.width?std::clamp(view.width*s,110*s,std::max(110*s,w*0.58f)):adaptive;
+    side=view.hidden?0.f:std::round(side);
     auto ink=t.foreground,muted=t.surface(67),line=t.surface(14),accent=t.accent;
     list={0,top+bar,side,std::max(1.f,h-top-bar-foot)};
-    float offset=hidden?0.f:side+s;
+    float offset=view.hidden?0.f:side+s;
     body={offset,top+bar,std::max(1.f,w-offset),list.h};
     int capacity=std::max(1,int(list.h/(32*s)));
     if (visible!=capacity) { visible=capacity; reveal(); }
     r.fill(area,t.background);
     r.fill({0,0,w,top},t.surface(5));
     r.fill({0,top-s,w,s},line);
-    divider=hidden?Rect{}:Rect{side-4*s,top,8*s,h-top-foot};
-    if (hidden) sortButton=fileSearch={};
+    divider=view.hidden?Rect{}:Rect{side-4*s,top,8*s,h-top-foot};
+    if (view.hidden) sortButton=fileSearch={};
     else {
         r.fill({0,top,side,h-top},t.surface(3));
         drawSidebar(r,t,top,bar);
@@ -49,7 +49,7 @@ void Browser::drawNavigation(Renderer& r,const Settings& t,float top,float bar,f
         else if (marked) r.rounded(rect,6*s,accent,0.11f);
         r.icon(icon,rect,!enabled?t.surface(38):marked?accent:ink);
     };
-    nav(sidebarButton,Icon::Sidebar,true,!hidden);
+    nav(sidebarButton,Icon::Sidebar,true,!view.hidden);
     nav(back,Icon::Back,!listing && trail.target(Travel::back));
     nav(forward,Icon::Forward,!listing && trail.target(Travel::forward));
     nav(up,Icon::Up,!listing && !folder.empty() && folder!=folder.root_path());
@@ -89,7 +89,7 @@ void Browser::drawSidebar(Renderer& r,const Settings& t,float top,float bar) {
     r.icon(Icon::Search,fileSearch,listing?muted:ink);
     r.icon(Icon::Sort,{9*s,top+6*s,28*s,30*s},listing?muted:accent);
     if (side>=151*s) {
-        r.text(orderNames[size_t(order)],{40*s,top,75*s,bar},ink);
+        r.text(orderNames[size_t(view.order)],{40*s,top,75*s,bar},ink);
         if (side>=210*s) {
             auto count=std::to_wstring(items.size())+(truncated?L"+":L"")+L" 项";
             r.text(count,{110*s,top,side-154*s,bar},muted);
@@ -109,7 +109,7 @@ void Browser::drawSidebar(Renderer& r,const Settings& t,float top,float bar) {
             bool picture=isPicture(item.path);
             r.code(md?L"M↓":picture?L"▧":L"≡",{20*s,y,22*s,30*s},md?accent:picture?t.ansi[4]:muted);
         }
-        auto detail=side>=226*s?metadata(item,order):std::wstring{};
+        auto detail=side>=226*s?metadata(item,view.order):std::wstring{};
         float reserved=detail.empty()?0:68*s;
         r.text(item.path.filename().wstring(),{44*s,y,side-55*s-reserved,30*s},i==index?accent:ink);
         if (reserved) r.code(detail,{side-(17+7.2f*detail.size())*s,y,reserved,30*s},muted);
@@ -123,7 +123,7 @@ void Browser::drawSidebar(Renderer& r,const Settings& t,float top,float bar) {
 std::wstring Browser::statusText() const {
     if (loading) return L"正在加载…";
     if (resizing || hovered==&divider) return L"拖动分隔线调整宽度，双击恢复默认";
-    if (hovered==&sidebarButton) return hidden?L"显示文件列表    F9":L"隐藏文件列表    F9";
+    if (hovered==&sidebarButton) return view.hidden?L"显示文件列表    F9    ·    重置布局    Ctrl+F9":L"隐藏文件列表    F9    ·    重置布局    Ctrl+F9";
     if (hovered==&sortButton) return L"按名称、大小或修改时间排序    Ctrl+S";
     if (hovered==&star) return favorite?L"取消收藏当前目录    Ctrl+D":L"收藏当前目录    Ctrl+D";
     if (hovered==&bookmarks) return L"打开或管理收藏目录    Ctrl+G";

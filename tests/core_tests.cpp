@@ -1,3 +1,4 @@
+#include "browser_layout.hpp"
 #include "screen.hpp"
 #include "menus.hpp"
 #include "navigation.hpp"
@@ -82,6 +83,31 @@ static void commandCatalog() {
     CHECK(GetMenuStringW(GetSubMenu(popup,4),ZoomPane,label,128,MF_BYCOMMAND)>0);
     CHECK(std::wstring_view(label).ends_with(L"Ctrl+Alt+B"));
     DestroyMenu(popup);
+    auto terminal=createMenu(Popup::terminal,settings,state);
+    CHECK(GetMenuItemID(terminal,0)==CopyLine);
+    CHECK((GetMenuState(terminal,Paste,MF_BYCOMMAND)&MF_GRAYED)!=0);
+    CHECK((GetMenuState(terminal,PasteImage,MF_BYCOMMAND)&MF_GRAYED)!=0);
+    CHECK(GetMenuState(terminal,ClosePane,MF_BYCOMMAND)==UINT(-1));
+    DestroyMenu(terminal);
+    state.remote=false;
+    state.canPasteImage=state.canPasteText=state.selection=state.history=state.canScrollDown=true;
+    state.moveRight=state.previous=true;
+    state.leftCount=2;
+    state.rightCount=3;
+    terminal=createMenu(Popup::terminal,settings,state);
+    CHECK(GetMenuItemID(terminal,0)==Copy && GetMenuState(terminal,PasteLine,MF_BYCOMMAND)==MF_ENABLED);
+    CHECK(GetMenuState(terminal,PasteImage,MF_BYCOMMAND)==MF_ENABLED);
+    CHECK(GetMenuState(GetSubMenu(terminal,9),ScrollBottom,MF_BYCOMMAND)==MF_ENABLED);
+    CHECK(GetMenuState(GetSubMenu(terminal,10),ResetDividers,MF_BYCOMMAND)==MF_ENABLED);
+    DestroyMenu(terminal);
+    auto group=createMenu(Popup::tab,settings,state);
+    auto arrange=GetSubMenu(group,5);
+    CHECK(arrange && GetMenuState(arrange,MoveTabRight,MF_BYCOMMAND)==MF_ENABLED);
+    CHECK(GetMenuState(arrange,MoveTabLeft,MF_BYCOMMAND)&MF_GRAYED);
+    CHECK(GetMenuStringW(arrange,CloseOthers,label,128,MF_BYCOMMAND)>0);
+    CHECK(std::wstring_view(label).find(L"(5)")!=std::wstring_view::npos);
+    DestroyMenu(group);
+    std::cout<<"Terminal context, clipboard capabilities and tab group counts OK\n";
     std::cout<<"Shared command labels, native submenus, remapped keys, visibility and Unicode terms OK\n";
 }
 static void navigation() {
@@ -323,11 +349,14 @@ static void preferences(const std::filesystem::path& path) {
     const std::string tail="# 保留连接\r\n[[remote]]\r\nname='Work'\r\nhost='example.org'\r\n";
     std::ofstream(path,std::ios::binary)<<"\xef\xbb\xbf"<<"font_size = 17  # size\r\n"<<tail;
     auto before=loadSettings(path);
+    CHECK(!before.rightClickMenu && before.rememberLayout);
     CHECK(before.lineHeight==132 && before.padding==13 && !before.inheritDirectory);
     auto updated=before;
     updated.lineHeight=200;
     updated.padding=0;
     updated.inheritDirectory=true;
+    updated.rightClickMenu=true;
+    updated.rememberLayout=false;
     updated.size=20;
     updated.cursorShape=CursorShape::underline;
     updated.cursorBlink=true;
@@ -345,6 +374,7 @@ static void preferences(const std::filesystem::path& path) {
     auto actual=loadSettings(path);
     CHECK(actual.profiles.size()==1 && actual.size==20 && actual.font==updated.font);
     CHECK(actual.shell==updated.shell && actual.defaultWorkspace==updated.defaultWorkspace);
+    CHECK(actual.rightClickMenu && !actual.rememberLayout);
     CHECK(actual.copyOnSelect && !actual.ctrlOPreview && actual.inheritDirectory);
     CHECK(actual.lineHeight==200 && actual.padding==0);
     CHECK(actual.keys.action('F',true)==ZoomPane && actual.keys.action('Z',true)==SwitchPane);
@@ -546,11 +576,54 @@ static void directoryViews(const std::filesystem::path& root) {
     CHECK(paths.size()==2 && paths.front()==root/L"external.toml" && paths.back()==managed/L"example.TOML");
     std::cout<<"Directory metadata, six sort orders, favorites locking and workspace discovery OK\n";
 }
+static void layouts() {
+    namespace fs=std::filesystem;
+    auto file=localRoot()/L"FileBrowser.toml";
+    CHECK(readBrowserLayout()==BrowserLayout{} && !fs::exists(file));
+    auto a=readBrowserLayout(),b=a;
+    a.width=337;
+    b.order=FileOrder::largest;
+    b.hidden=true;
+    writeBrowserLayout({},a);
+    writeBrowserLayout({},b);
+    auto actual=readBrowserLayout();
+    CHECK(actual.width==337 && actual.hidden && actual.order==FileOrder::largest);
+    for (size_t i=0;i<std::size(orderNames);++i) {
+        auto next=actual;
+        next.order=FileOrder(i);
+        writeBrowserLayout(actual,next);
+        CHECK(readBrowserLayout()==next);
+        actual=next;
+    }
+    HANDLE lock=CreateFileW((localRoot()/L"FileBrowser.lock").c_str(),GENERIC_WRITE,0,nullptr,
+                            CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
+    CHECK(lock!=INVALID_HANDLE_VALUE);
+    bool rejected=false;
+    try { writeBrowserLayout(actual,{},true); } catch (const std::exception&) { rejected=true; }
+    CloseHandle(lock);
+    CHECK(rejected && readBrowserLayout()==actual);
+    writeBrowserLayout(actual,{},true);
+    CHECK(readBrowserLayout()==BrowserLayout{});
+    for (const auto& bad:{"version=1\nwidth=-1\nhidden=false\norder='name'\n",
+                         "version=1\nwidth=1000\nhidden=false\norder='newest'\n",
+                         "version=1\nwidth=0\nhidden=true\norder='unknown'\n",
+                         "version=2\nwidth=240\nhidden=false\norder='name'\n","bad = ["}) {
+        std::ofstream(file,std::ios::binary)<<bad;
+        rejected=false;
+        try { writeBrowserLayout({},a); } catch (const std::exception&) { rejected=true; }
+        std::ifstream in(file,std::ios::binary);
+        std::string bytes(std::istreambuf_iterator<char>(in),{});
+        CHECK(rejected && bytes==bad);
+    }
+    fs::remove(file);
+    std::cout<<"Browser layout merge, six orders, reset, contention and invalid files OK\n";
+}
 static void snapshots(const std::filesystem::path& root) {
     namespace fs=std::filesystem;
     CHECK(fs::create_directory(root));
     CHECK(SetEnvironmentVariableW(L"LOCALAPPDATA",root.c_str()));
     directoryViews(root);
+    layouts();
     Snapshot state;
     {
         Workspace ws;

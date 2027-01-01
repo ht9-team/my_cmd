@@ -8,9 +8,15 @@ implemented 表示实现已入库，验收结果以对应提交的 Windows CI �
 
 ## Current Capabilities
 
+### 终端菜单、标签整理与文件布局记忆 · implemented
+- src/menus.cpp 与 src/browser_menu.cpp 复用 Win32 原生菜单。Shift+右键和 Shift+F10 打开终端菜单，普通右键默认仍快速复制或粘贴。src/terminal_edit.cpp 在确认后由窗口复核粘贴目标。src/chrome.cpp 增加回到最新输出按钮。
+- src/tab_manager.cpp 管理访问顺序、固定边界、组内移动、分隔线重置和关闭计划。关闭左侧、右侧或其他标签会排除当前和固定标签，确认后再次比对所有待关闭窗格标识。最近关闭仍保留十条布局。src/launcher.cpp 管理程序启动与分屏树重建。
+- src/browser_layout.cpp 将六种排序、侧栏宽度和显隐保存到本地 FileBrowser.toml，按字段合并跨进程修改。src/local_state.hpp 统一目录收藏和布局文件的互斥写入。Ctrl+F9 恢复默认，损坏或未知版本的记录保留原样。
+- tests/tab_tests.cpp 使用真实窗口、菜单、确认框和终端输出验证交互。tests/gui_tests.cpp 另启进程检查布局读写、关闭持久化和重置。tests/core_tests.cpp 检查菜单状态、写锁、无效文件和旧配置。
+
 ### 文件排序、阅读布局和常用位置 · implemented
 - src/file_list.cpp 通过 Win32 目录枚举在后台读取大小和修改时间，按名称、大小或时间双向排序，文件夹优先，最多 20,000 项。切换排序时复用内存数据，按路径保留选中项，无需重新加载文档或图片。再次打开排序窗口时选中已用规则。当天时间显示时分，跨年显示年月。
-- src/browser_navigation.cpp 管理异步导航与历史提交。src/browser_sidebar.cpp 绘制窄屏和宽屏工具栏、元数据、收藏按钮和可拖动侧栏。F9 切换列表，双击分隔线恢复默认。宽度和排序只保留在当前窗口。
+- src/browser_navigation.cpp 管理异步导航与历史提交。src/browser_sidebar.cpp 绘制窄屏和宽屏工具栏、元数据、收藏按钮和可拖动侧栏。F9 切换列表，双击分隔线恢复默认。宽度和排序可按用户偏好跨窗口保存。
 - src/locations.cpp 按用户保存 128 条以内的主动收藏，统一目录末尾分隔符和大小写匹配，跨窗口写入时加锁、重新读取并原子替换。src/workspace_ui.cpp 集中窗口保存请求、导出、文件选择和工作区列表。选择命名工作区时在独立窗口恢复，不影响现有会话。
 - tests/core_tests.cpp 检查同值排序、大小写、时间、锁冲突和损坏文件保护。tests/gui_tests.cpp 在两个 Windows 环境中检查选中状态、跨进程收藏、侧栏拖动、中文筛选和命名工作区多窗口启动。
 
@@ -135,6 +141,7 @@ GUI、会话和终端核心均使用 C++20，系统 API 提供窗口、输入、
 Windows x64 构建及核心、GUI 集成测试在 GitHub Actions 执行。Windows 便携程序只需 my_cmd.exe，配置模板和许可证内嵌。发布时另附 Linux x64 musl 命令行客户端、两平台 UPX 版和 SHA-256 清单。
 
 ## Change Log
+- 2027-01-01 v0.16.0 增加终端与文件右键菜单、批量整理标签、上次使用的标签、历史两端跳转和浏览布局持久化。
 - 2027-01-01 v0.15.0 新增文件元数据与六种排序、侧栏宽度和阅读模式、共享目录收藏和命名工作区快速选择。
 - 2027-01-01 v0.14.0 增加分页设置、独立终端预览、行高和内边距、新标签目录继承与 31 项快捷键编辑，统一原生对话框配色。
 - 2027-01-01 v0.13.0 重组命令和菜单、分离窗格与选择器模块，增加按名称恢复关闭标签、路径跳转与目录历史。

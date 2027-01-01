@@ -69,7 +69,8 @@ BEGIN
     AUTOCHECKBOX "选中文字时自动复制", IDC_AUTOCOPY,14,187,160,13
     AUTOCHECKBOX "Ctrl+V 粘贴", IDC_PASTEKEY,183,187,93,13
     AUTOCHECKBOX "Ctrl+O 打开预览", IDC_OPENKEY,282,187,115,13
-    LTEXT "内置远程会话和全屏命令行程序仍会收到原来的 Ctrl+V 与 Ctrl+O。", -1,14,212,384,12
+    AUTOCHECKBOX "右键打开终端菜单", IDC_RIGHT_CLICK,14,209,165,13
+    AUTOCHECKBOX "记住文件排序与侧栏布局", IDC_REMEMBER_LAYOUT,183,209,215,13
 
     LTEXT "按名称、分类或快捷键查找",IDC_KEY_LABEL,14,42,189,11
     RTEXT "",IDC_KEY_COUNT,206,42,44,11
@@ -119,8 +120,8 @@ END
 
 IDI_MYCMD ICON "my_cmd.ico"
 1 VERSIONINFO
-FILEVERSION 0,15,0,0
-PRODUCTVERSION 0,15,0,0
+FILEVERSION 0,16,0,0
+PRODUCTVERSION 0,16,0,0
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0
 FILEOS 0x40004L
@@ -131,11 +132,11 @@ BEGIN
     BLOCK "040904B0"
     BEGIN
       VALUE "FileDescription", "My Cmd terminal for Windows\0"
-      VALUE "FileVersion", "0.15.0\0"
+      VALUE "FileVersion", "0.16.0\0"
       VALUE "InternalName", "my_cmd\0"
       VALUE "OriginalFilename", "my_cmd.exe\0"
       VALUE "ProductName", "My Cmd\0"
-      VALUE "ProductVersion", "0.15.0\0"
+      VALUE "ProductVersion", "0.16.0\0"
     END
   END
   BLOCK "VarFileInfo"

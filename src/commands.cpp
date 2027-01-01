@@ -1,10 +1,27 @@
 #include "commands.hpp"
 #include <windows.h>
+#include <utility>
 
 std::vector<Command> commands(const Settings& settings,const CommandState& state) {
     std::vector<Command> out;
     for (const auto& b:bindings)
         out.push_back({b.action,b.title,b.group,settings.keys.label(b.action,L""),wide(b.key)+L" "+b.aliases});
+    out.push_back({PreviousTab,L"切回上次使用的标签",L"标签",L"Ctrl+F6",L"previous tab last used",state.previous});
+    out.push_back({MoveTabLeft,L"标签左移",L"标签",L"Ctrl+Shift+PageUp",L"move tab left",state.moveLeft});
+    out.push_back({MoveTabRight,L"标签右移",L"标签",L"Ctrl+Shift+PageDown",L"move tab right",state.moveRight});
+    auto group=[&](unsigned id,const wchar_t* title,const wchar_t* alias,unsigned count) {
+        auto text=std::wstring(title);
+        if (count) text+=L" ("+std::to_wstring(count)+L")…";
+        out.push_back({id,std::move(text),L"标签",L"",alias,count>0});
+    };
+    group(CloseToLeft,L"关闭左侧标签",L"close tabs left",state.leftCount);
+    group(CloseToRight,L"关闭右侧标签",L"close tabs right",state.rightCount);
+    group(CloseOthers,L"关闭其他标签",L"close other tabs",state.leftCount+state.rightCount);
+    out.push_back({ResetDividers,L"重置全部分隔线",L"窗格",L"",L"reset split layout dividers",state.split});
+    out.push_back({TerminalMenu,L"终端右键菜单",L"窗格",L"Shift+F10",L"terminal context menu"});
+    out.push_back({ScrollTop,L"跳到历史开头",L"历史",L"Ctrl+Shift+Home",L"scroll top",state.canScrollUp});
+    out.push_back({ScrollBottom,L"回到最新输出",L"历史",L"Ctrl+Shift+End",L"scroll bottom",state.canScrollDown});
+    out.push_back({ClearHistory,L"清除滚动历史",L"历史",L"",L"clear history",state.history});
     out.push_back({FavoriteFolders,L"收藏目录",L"文件",L"",L"favorite folders bookmarks"});
     out.push_back({WorkspaceList,L"工作区列表",L"会话",L"",L"workspace list switch projects"});
     out.push_back({TabHere,L"在当前目录新建标签",L"标签",L"",L"tab here directory",!state.remote});
@@ -25,7 +42,11 @@ std::vector<Command> commands(const Settings& settings,const CommandState& state
             if (state.zoomed) c.title=L"还原分屏";
             c.enabled=state.split;
             break;
-        case PasteImage: case CopyDirectory: c.enabled=!state.remote; break;
+        case CopyDirectory: case Browse: c.enabled=!state.remote; break;
+        case PasteImage: c.enabled=state.canPasteImage && !state.remote; break;
+        case PasteLine: c.enabled=state.canPasteText; break;
+        case Paste: c.enabled=state.canPasteText || (state.canPasteImage && !state.remote); break;
+        case Copy: if (state.selection) c.title=L"复制选中文字"; break;
         case CopyPicture: if (state.selection) c.title=L"复制选区为图片"; break;
         case RecentTabs: case ReopenTab: c.enabled=state.closed; break;
         default: break;

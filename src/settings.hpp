@@ -18,6 +18,7 @@ struct Settings : Theme {
     std::filesystem::path defaultWorkspace;
     std::vector<Remote> profiles;
     bool copyOnSelect=false,inheritDirectory=false;
+    bool rightClickMenu=false,rememberLayout=true;
     int size=16,history=5000,lineHeight=132,padding=13;
     bool ctrlOPreview=true,ctrlVPaste=true,restoreSessions=true;
     CursorShape cursorShape=CursorShape::bar;

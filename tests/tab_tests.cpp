@@ -1,0 +1,115 @@
+#include "gui_app.hpp"
+#include <filesystem>
+
+// Observe the actual Win32 menu loop of the application. A successful escape
+// must leave the user in the same live pane without pasting the clipboard.
+void checkContextMenu(App& app,UINT msg,WPARAM wp,LPARAM lp) {
+    DWORD tid=GetWindowThreadProcessId(app.window,nullptr);
+    auto showing=[&]{
+        GUITHREADINFO ui{sizeof(ui)};
+        return GetGUIThreadInfo(tid,&ui) && (ui.flags&GUI_INMENUMODE) && ui.hwndMenuOwner==app.window;
+    };
+    auto sequence=GetClipboardSequenceNumber();
+    PostMessageW(app.window,msg,wp,lp);
+    app.wait(showing,"Enter native context menu");
+    app.send(WM_CANCELMODE,0);
+    app.wait([&]{return !showing();},"Dismiss native context menu");
+    if (sequence!=GetClipboardSequenceNumber()) throw std::runtime_error("Context menu changed clipboard");
+}
+
+void checkTabManagement(const wchar_t* exe) {
+    namespace fs=std::filesystem;
+    auto profile=fs::absolute(L"build")/("tab-profile-"+std::to_string(GetCurrentProcessId()));
+    fs::create_directories(profile);
+    if (!SetEnvironmentVariableW(L"LOCALAPPDATA",profile.c_str())) throw std::runtime_error("Tab profile");
+    App app;
+    app.launch(exe,L"cmd.exe /D /Q");
+    MoveWindow(app.window,10,10,1050,640,TRUE);
+    auto expect=[&](std::wstring_view title,std::wstring_view count) {
+        app.wait([&]{
+            auto s=app.caption();
+            return s.find(title)!=s.npos && s.find(count)!=s.npos;
+        },"Correct tab title and ordinal");
+    };
+    auto command=[&](Action action) { app.send(WM_COMMAND,action); };
+    auto close=[&](Action action,bool accept) {
+        PostMessageW(app.window,WM_COMMAND,action,0);
+        HWND dlg=nullptr;
+        app.wait([&]{
+            dlg=GetWindow(app.window,GW_ENABLEDPOPUP);
+            return dlg && dlg!=app.window && IsWindowVisible(dlg) && GetDlgItem(dlg,IDYES) && GetDlgItem(dlg,IDNO);
+        },"Confirm bulk close");
+        if (LOWORD(SendMessageW(dlg,DM_GETDEFID,0,0))!=IDNO)
+            throw std::runtime_error("Bulk close must default to No");
+        PostMessageW(dlg,WM_COMMAND,accept?IDYES:IDNO,0);
+        app.wait([&]{return !IsWindow(dlg);},"Dismiss bulk close confirmation");
+    };
+    app.type(L"cls & echo FIRST_VISIBLE_LINE");
+    app.type(L"for /L %i in (1,1,120) do @echo build stage %i");
+    app.type(L"echo LAST_VISIBLE_LINE & title HISTORY_TEST");
+    expect(L"HISTORY_TEST",L"");
+    auto contains=[&](const wchar_t* text) {
+        command(SelectScreen);
+        command(Copy);
+        return checkClipboard(app.window,text);
+    };
+    app.wait([&]{return contains(L"LAST_VISIBLE_LINE");},"End of history ready");
+    command(ScrollTop);
+    capture(app.window,"history-start.bmp");
+    if (!contains(L"FIRST_VISIBLE_LINE")) throw std::runtime_error("Jump to first scrollback row");
+    RECT rc{};
+    GetClientRect(app.window,&rc);
+    auto dpi=GetDpiForWindow(app.window);
+    auto pt=MAKELPARAM(rc.right-MulDiv(275,dpi,96),rc.bottom-MulDiv(12,dpi,96));
+    app.send(WM_LBUTTONDOWN,MK_LBUTTON,pt);
+    app.send(WM_LBUTTONUP,0,pt);
+    if (!contains(L"LAST_VISIBLE_LINE")) throw std::runtime_error("Click latest output");
+    command(SelectScreen);
+    auto at=MAKELPARAM(75,152);
+    checkContextMenu(app,WM_RBUTTONDOWN,MK_RBUTTON|MK_SHIFT,at);
+    checkContextMenu(app,WM_CONTEXTMENU,reinterpret_cast<WPARAM>(app.window),-1);
+    auto serial=GetClipboardSequenceNumber();
+    app.send(WM_RBUTTONDOWN,MK_RBUTTON,at);
+    if (serial==GetClipboardSequenceNumber() || !checkClipboard(app.window,L"LAST_VISIBLE_LINE"))
+        throw std::runtime_error("Right click quick copy");
+    std::cout<<"History jump, latest button, keyboard menu, Shift+right click and quick copy OK\n";
+
+    nameTab(app,L"项目主页");
+    command(PinTab);
+    auto add=[&](const wchar_t* name) { command(NewTab); nameTab(app,name); };
+    add(L"编译任务");
+    add(L"运行日志");
+    add(L"临时窗口");
+    command(PreviousTab);
+    expect(L"运行日志",L"[3/4]");
+    command(MoveTabLeft);
+    command(MoveTabLeft);
+    expect(L"运行日志",L"[2/4]");
+    command(PreviousTab);
+    expect(L"临时窗口",L"[4/4]");
+    command(PreviousTab);
+    command(MoveTabRight);
+    expect(L"运行日志",L"[3/4]");
+    auto picker=filterPanes(app,L"",4);
+    if (SendDlgItemMessageW(picker,IDC_RESULTS,LB_GETCURSEL,0,0)!=2) throw std::runtime_error("Active tab not selected");
+    PostMessageW(picker,WM_COMMAND,IDOK,0);
+    app.wait([&]{return !IsWindow(picker);},"Keep current tab on Enter");
+    expect(L"运行日志",L"[3/4]");
+    capture(app.window,"managed-tabs.bmp");
+    close(CloseOthers,false);
+    expect(L"运行日志",L"[3/4]");
+    close(CloseToRight,true);
+    expect(L"运行日志",L"[3/3]");
+    close(CloseToLeft,true);
+    expect(L"运行日志",L"[2/2]");
+    command(ReopenTab);
+    expect(L"编译任务",L"[3/3]");
+    command(ReopenTab);
+    expect(L"临时窗口",L"[4/4]");
+    close(CloseOthers,true);
+    expect(L"临时窗口",L"[2/2]");
+    command(CloseTab);
+    expect(L"项目主页",L"HISTORY_TEST");
+    if (!contains(L"LAST_VISIBLE_LINE")) throw std::runtime_error("Pinned session state was lost");
+    std::cout<<"Tab order, previous tab, pinned boundary, cancel, three close groups and undo OK\n";
+}

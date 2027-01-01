@@ -82,6 +82,7 @@ struct Tab {
     Pane* focus;
     TabOptions options;
     bool unread=false;
+    uint64_t visited=0;
     std::wstring_view title() const {
         return options.name.empty()?focus->tabTitle():std::wstring_view(options.name);
     }

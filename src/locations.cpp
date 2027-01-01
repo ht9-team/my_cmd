@@ -1,4 +1,5 @@
 #include "locations.hpp"
+#include "local_state.hpp"
 #include "resources.hpp"
 #include "settings.hpp"
 #include "workspace.hpp"
@@ -22,10 +23,6 @@ fs::path normalizedLocation(fs::path path) {
 }
 namespace {
 constexpr size_t MaxFavorites=128,MaxFileSize=2*1024*1024;
-struct WriteLock {
-    HANDLE handle;
-    ~WriteLock() { if (handle!=INVALID_HANDLE_VALUE) CloseHandle(handle); }
-};
 Locations readLocations(const fs::path& file) {
     if (!fs::exists(file)) return {};
     if (fs::file_size(file)>MaxFileSize) throw std::runtime_error("收藏文件过大");
@@ -64,9 +61,7 @@ void setFavorite(const fs::path& folder,bool saved) {
     fs::create_directories(root);
     // Serialize the complete read/modify/replace operation across windows.
     // Explicit add/remove remains idempotent even with a stale picker.
-    WriteLock lock{CreateFileW((root/L"Favorites.lock").c_str(),GENERIC_WRITE|DELETE,0,nullptr,
-                               OPEN_ALWAYS,FILE_FLAG_DELETE_ON_CLOSE,nullptr)};
-    if (lock.handle==INVALID_HANDLE_VALUE) throw std::runtime_error("无法锁定收藏文件，请稍后重试");
+    LocalWriteLock lock(root/L"Favorites.lock");
     auto file=root/L"Favorites.toml";
     auto folders=readLocations(file);
     if (containsLocation(folders,path)==saved) return;

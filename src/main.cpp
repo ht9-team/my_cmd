@@ -7,9 +7,10 @@
 #include "clipboard.hpp"
 #include "dialogs.h"
 #include <shellapi.h>
-#include <commdlg.h>
+#include "terminal_edit.hpp"
 #include <algorithm>
-#include "panes.hpp"
+#include "tab_manager.hpp"
+#include "launcher.hpp"
 #include "picker.hpp"
 #include "menus.hpp"
 #include <objbase.h>
@@ -31,48 +32,13 @@
 #include <utility>
 
 namespace {
-std::wstring systemExe(const wchar_t* name) {
-    wchar_t dir[MAX_PATH]{};
-    GetSystemDirectoryW(dir,MAX_PATH);
-    return L"\"" + std::wstring(dir) + L"\\" + name + L"\"";
-}
-std::wstring defaultCmd() {
-    return systemExe(L"cmd.exe")+LR"( /D /K start "" /B /WAIT "%MY_CMD_EXE%" --init-cmd)";
-}
-std::wstring powerShell(bool modern,std::wstring exe={},bool noProfile=false) {
-    // FileSystem provider locations in PowerShell do not normally update the Win32 working directory.
-    if (exe.empty()) exe=modern?L"pwsh.exe":systemExe(L"WindowsPowerShell\\v1.0\\powershell.exe");
-    if (noProfile) exe+=L" -NoProfile";
-    return exe+LR"ps( -NoLogo -NoExit -Command "$global:MyCmdPrompt = $function:prompt; function global:prompt { if ($PWD.Provider.Name -eq 'FileSystem') { [Environment]::CurrentDirectory = $PWD.ProviderPath }; & $global:MyCmdPrompt }")ps";
-}
-std::wstring interactiveShell(const std::wstring& command) {
-    int count=0;
-    auto args=CommandLineToArgvW(command.c_str(),&count);
-    if (!args) return command;
-    struct Args { LPWSTR* data; ~Args() { LocalFree(data); } } cleanup{args};
-    if (!count) return command;
-    std::filesystem::path path(args[0]);
-    auto kind=shellKind(path.stem().wstring());
-    if ((kind!=ShellKind::powershell && kind!=ShellKind::pwsh) ||
-        (path.has_extension() && _wcsicmp(path.extension().c_str(),L".exe"))) return command;
-    bool clean=false;
-    for (int i=1;i<count;++i) {
-        if (!_wcsicmp(args[i],L"-NoProfile")) clean=true;
-        else if (_wcsicmp(args[i],L"-NoLogo") && _wcsicmp(args[i],L"-NoExit")) return command;
-    }
-    // Only interactive switches are eligible. Never rewrite scripts or -Command.
-    return powerShell(kind==ShellKind::pwsh,path.has_parent_path()?L"\""+path.wstring()+L"\"":L"",clean);
-}
-
 bool pressed(int key) { return (GetKeyState(key)&0x8000)!=0; }
 
 class Window {
     Settings settings;
     Renderer renderer;
     HWND hwnd = nullptr;
-    std::vector<Tab> tabs;
-    ClosedTabs closedTabs;
-    size_t current=0;
+    TabManager model;
     UINT_PTR counter=0;
     Rect client, content;
     Chrome chrome;
@@ -108,14 +74,14 @@ class Window {
     bool hasFocus=false,composing=false,blinkTimer=false,blinkOff=false;
     bool selecting=false, mouseDown=false;
     int wheel=0;
-    Pane& active() { return *tabs[current].focus; }
+    Pane& active() { return *model.tabs[model.current].focus; }
     int cols(Rect r) const { return std::max(2,int((r.w-2*renderer.gutter)/renderer.cell)); }
     int rows(Rect r) const { return std::max(1,int((r.h-2*renderer.gutter)/renderer.line)); }
     void syncInput() {
-        auto next=hasFocus && !tabs.empty() && !browser.open && !gallery.open && !finding &&
+        auto next=hasFocus && !model.tabs.empty() && !browser.open && !gallery.open && !finding &&
             !IsIconic(hwnd)?active().id:UINT_PTR{};
         if (next!=inputPane) {
-            if (inputPane) for (auto& tab:tabs) {
+            if (inputPane) for (auto& tab:model.tabs) {
                 if (auto p=tab.root->findPane(inputPane)) {
                     if (p->session && p->screen.focusEvents) p->session->send("\x1b[O");
                     break;
@@ -148,7 +114,7 @@ class Window {
                 std::lround(p.box.y+renderer.gutter+y*renderer.line)};
     }
     void positionIme(bool fontChanged=false) {
-        if (tabs.empty() || browser.open || gallery.open || finding) return;
+        if (model.tabs.empty() || browser.open || gallery.open || finding) return;
         HIMC ctx=ImmGetContext(hwnd);
         if (!ctx) return;
         if (fontChanged) {
@@ -171,18 +137,18 @@ class Window {
         ImmReleaseContext(hwnd,ctx);
     }
     void caption() {
-        if (tabs.empty()) return;
+        if (model.tabs.empty()) return;
         std::wstring s=(browser.open?browser.title():active().title())+L"  —  My Cmd";
-        auto& options=tabs[current].options;
+        auto& options=model.tabs[model.current].options;
         if (!browser.open && !options.name.empty()) s=options.name+L"  ·  "+s;
-        if (tabs.size()>1) s+=L"  ["+std::to_wstring(current+1)+L"/"+std::to_wstring(tabs.size())+L"]";
-        auto count=tabs[current].panes().size();
+        if (model.tabs.size()>1) s+=L"  ["+std::to_wstring(model.current+1)+L"/"+std::to_wstring(model.tabs.size())+L"]";
+        auto count=model.tabs[model.current].panes().size();
         if (count>1) s+=L"  ("+std::to_wstring(count)+L")";
         if (options.zoomed && !browser.open) s+=L"  ·  窗格已放大";
         SetWindowTextW(hwnd,s.c_str());
     }
     void runSearch(int direction=0) {
-        if (!finding || tabs.empty()) return;
+        if (!finding || model.tabs.empty()) return;
         auto& p=active();
         auto& screen=p.screen;
         std::wstring query(GetWindowTextLengthW(searchEdit)+1,L'\0');
@@ -205,7 +171,7 @@ class Window {
         redraw();
     }
     void showSearch(bool open) {
-        if (!searchEdit || tabs.empty()) return;
+        if (!searchEdit || model.tabs.empty()) return;
         if (open && !finding) {
             auto& pane=active();
             if (pane.selection) {
@@ -357,8 +323,8 @@ class Window {
         bool vertical=vk==VK_UP || vk==VK_DOWN;
         int sign=vk==VK_UP || vk==VK_LEFT ? -1 : 1;
         if (resize) {
-            if (tabs[current].options.zoomed) return notice(L"请先还原分屏"+settings.keys.label(ZoomPane,L"    "));
-            if (auto parent=tabs[current].root->ancestor(&active(),vertical)) {
+            if (model.tabs[model.current].options.zoomed) return notice(L"请先还原分屏"+settings.keys.label(ZoomPane,L"    "));
+            if (auto parent=model.tabs[model.current].root->ancestor(&active(),vertical)) {
                 parent->ratio=std::clamp(parent->ratio+sign*0.05f,0.1f,0.9f);
                 layout();
             }
@@ -366,25 +332,25 @@ class Window {
         }
         auto center=[&](Pane& pane) {
             // Use the split tree geometry even while a pane fills the window.
-            auto a=(*locate(tabs[current].root,&pane))->bounds;
+            auto a=(*locate(model.tabs[model.current].root,&pane))->bounds;
             return std::pair{a.x+a.w/2,a.y+a.h/2};
         };
         auto [x,y]=center(active());
         Pane* best=nullptr;
         float distance=1e9f;
-        for (auto p:tabs[current].panes()) {
+        for (auto p:model.tabs[model.current].panes()) {
             auto [px,py]=center(*p);
             float delta=(vertical?py-y:px-x)*sign;
             float off=std::abs(vertical?px-x:py-y);
             if (delta>0 && delta+off*2<distance) { distance=delta+off*2; best=p; }
         }
-        if (best) focus(current,best);
+        if (best) focus(model.current,best);
     }
     void place(Node& tree,Rect area) {
         tree.bounds=area;
         if (tree.pane) {
             Pane& p=*tree.pane;
-            if (tabs[current].options.zoomed) {
+            if (model.tabs[model.current].options.zoomed) {
                 if (&p!=&active()) { p.box={}; return; }
                 area=content;
             }
@@ -419,14 +385,14 @@ class Window {
         const float bar=renderer.bar;
         client={0,0,float(rc.right),float(rc.bottom)};
         content={0,bar,client.w,std::max(1.f,client.h-bar-renderer.status)};
-        if (tabs.empty()) return;
-        chrome.layout(renderer,client.w,current,tabs.size(),finding);
+        if (model.tabs.empty()) return;
+        chrome.layout(renderer,client.w,model.current,model.tabs.size(),finding);
         if (gallery.open) gallery.layout(renderer,client);
         if (finding) {
             auto e=chrome.editor;
             MoveWindow(searchEdit,int(e.x),int(e.y+renderer.scale),int(e.w),int(e.h),TRUE);
         }
-        place(*tabs[current].root,content);
+        place(*model.tabs[model.current].root,content);
         if (finding) runSearch();
         caption();
         positionIme();
@@ -436,9 +402,7 @@ class Window {
         if (GetCapture()==hwnd) ReleaseCapture();
         selecting=mouseDown=false;
         high=0;
-        current=index;
-        tabs[index].unread=false;
-        if (p) tabs[index].focus=p;
+        model.focus(index,p);
         layout();
     }
     bool startTracking() try {
@@ -450,15 +414,15 @@ class Window {
     } catch (...) { return false; }
     bool saveWindow(bool manual=false) try {
         if (!manual && !settings.restoreSessions) return false;
-        if (endingSession || !workspace.enabled() || tabs.empty()) return false;
+        if (endingSession || !workspace.enabled() || model.tabs.empty()) return false;
         Snapshot saved;
-        saved.current=int(current);
+        saved.current=int(model.current);
         WINDOWPLACEMENT state{sizeof(state)};
         if (fullscreen) state=placement;
         else GetWindowPlacement(hwnd,&state);
         saved.normal=state.rcNormalPosition;
         saved.maximized=state.showCmd==SW_SHOWMAXIMIZED;
-        for (auto& tab:tabs) saved.tabs.push_back(snapshotTab(tab));
+        for (auto& tab:model.tabs) saved.tabs.push_back(snapshotTab(tab));
         workspace.save(saved);
         if (!saveError.empty()) { saveError.clear(); notice(L"会话已重新保存"); }
         return true;
@@ -471,39 +435,6 @@ class Window {
         auto totals=saveOpenWindows();
         notice(L"已保存 "+std::to_wstring(totals.saved)+L" 个窗口"+(totals.failed?L"  ·  有窗口未保存":L""));
     }
-    Tree rebuild(const std::vector<SavedNode>& nodes,size_t& i,Pane*& selected,bool& fallback) {
-        const auto& item=nodes.at(i++);
-        if (item.split) {
-            auto first=rebuild(nodes,i,selected,fallback);
-            auto second=rebuild(nodes,i,selected,fallback);
-            auto root=std::make_unique<Node>(std::move(first),std::move(second),item.split==2);
-            root->ratio=item.ratio;
-            return root;
-        }
-        auto directory=item.directory;
-        std::error_code ec;
-        if (directory.native().find(L'\0')!=std::wstring::npos || !directory.is_absolute() || !std::filesystem::is_directory(directory,ec)) {
-            directory=std::filesystem::current_path();
-            fallback=true;
-        }
-        std::wstring command=defaultCmd();
-        if (item.shell==ShellKind::powershell) command=powerShell(false);
-        else if (item.shell==ShellKind::pwsh) command=powerShell(true);
-        else if (item.shell==ShellKind::wsl) command=systemExe(L"wsl.exe");
-        else if (item.shell==ShellKind::remote || item.shell==ShellKind::fallback) fallback=true;
-        Tree tree;
-        try { tree=createPane(command,content,directory); }
-        catch (const std::exception&) {
-            fallback=true;
-            try { tree=createPane(defaultCmd(),content,directory); }
-            catch (const std::exception&) { tree=createPane(defaultCmd(),content); }
-        }
-        if (tree->pane->directory!=item.directory && item.directory.is_absolute() &&
-            item.directory.native().find(L'\0')==std::wstring::npos)
-            tree->pane->pendingDirectory=item.directory;
-        if (item.focused || !selected) selected=tree->pane.get();
-        return tree;
-    }
     void restoreWindow(const Snapshot& state,int& show) {
         auto rc=state.normal;
         if (MonitorFromRect(&rc,MONITOR_DEFAULTTONULL)) {
@@ -515,35 +446,20 @@ class Window {
         }
         if (state.maximized) show=SW_SHOWMAXIMIZED;
         bool fallback=false;
-        for (auto& saved:state.tabs) {
-            size_t i=0;
-            Pane* selected=nullptr;
-            auto tree=rebuild(saved.nodes,i,selected,fallback);
-            tabs.push_back({std::move(tree),selected,saved.options});
-        }
+        for (auto& saved:state.tabs) model.tabs.push_back(launcher(content).restore(saved,fallback));
         focus(size_t(state.current));
         notice(state.recovered?L"已从备份恢复窗口":fallback?L"已恢复布局，部分目录或程序已回退至本地终端":L"已恢复窗口和工作目录");
     }
-    Tree createPane(std::wstring command,Rect area,std::filesystem::path start={}) {
-        if (start.empty()) start=std::filesystem::current_path();
-        if (command.empty()) command=settings.shell;
-        if (command.empty()) command=defaultCmd();
-        command=interactiveShell(command);
-        auto pane=std::make_unique<Pane>(hwnd,++counter,command,cols(area),rows(area),settings.history,start);
-        return std::make_unique<Node>(std::move(pane));
-    }
-    size_t paneCount() const {
-        size_t count=0;
-        for (auto& tab:tabs) count+=tab.panes().size();
-        return count;
+    PaneLauncher launcher(Rect area) {
+        return {hwnd,counter,settings,cols(area),rows(area)};
     }
     void newTab(const std::wstring& command={},const std::filesystem::path& start={}) {
-        if (tabs.size()>=MaxTabs || paneCount()>=MaxPanes)
+        if (model.tabs.size()>=MaxTabs || model.paneCount()>=MaxPanes)
             throw std::runtime_error("此窗口的标签或窗格数已达上限，请新建窗口");
-        auto tree=createPane(command,content,start);
+        auto tree=launcher(content).create(command,start);
         auto pane=tree->pane.get();
-        tabs.push_back({std::move(tree),pane,{}});
-        focus(tabs.size()-1);
+        model.tabs.push_back({std::move(tree),pane,{}});
+        focus(model.tabs.size()-1);
     }
     void launchLocal(const std::wstring& command={}) {
         std::filesystem::path start;
@@ -557,59 +473,29 @@ class Window {
         caption();
     }
     void split(bool stacked) {
-        auto slot=locate(tabs[current].root,&active());
+        auto slot=locate(model.tabs[model.current].root,&active());
         Rect area=(*slot)->bounds;
-        if (paneCount()>=MaxPanes || tabs[current].panes().size()>=MaxPerTab || (stacked ? rows(area)<8 : cols(area)<28)) {
+        if (model.paneCount()>=MaxPanes || model.tabs[model.current].panes().size()>=MaxPerTab || (stacked ? rows(area)<8 : cols(area)<28)) {
             MessageBeep(MB_ICONINFORMATION);
             return;
         }
         if (stacked) area.h=(area.h-2)/2;
         else area.w=(area.w-2)/2;
-        auto child=createPane({},area,active().cwd());
+        auto child=launcher(area).create({},active().cwd());
         auto pane=child->pane.get();
         *slot=std::make_unique<Node>(std::move(*slot),std::move(child),stacked);
-        tabs[current].options.zoomed=false;
-        focus(current,pane);
-    }
-    size_t pinnedCount() const {
-        return size_t(std::count_if(tabs.begin(),tabs.end(),[](const Tab& t){return t.options.pinned;}));
-    }
-    void moveCurrent(size_t to) {
-        auto begin=tabs.begin();
-        if (current<to) std::rotate(begin+current,begin+current+1,begin+to+1);
-        else if (current>to) std::rotate(begin+to,begin+current,begin+current+1);
-        current=to;
-        layout();
-    }
-    void togglePinned() {
-        if (GetCapture()==hwnd) ReleaseCapture();
-        auto boundary=pinnedCount();
-        auto& options=tabs[current].options;
-        bool pin=!options.pinned;
-        options.pinned=pin;
-        moveCurrent(pin?boundary:boundary-1);
-        notice(pin?L"标签已固定到左侧":L"标签已取消固定");
-    }
-    void renameTab() {
-        auto paneId=active().id;
-        auto name=editTabName(hwnd,settings,tabs[current].options.name);
-        if (!name || !IsWindow(hwnd)) return;
-        for (auto& tab:tabs) if (tab.root->findPane(paneId)) {
-            tab.options.name=std::move(*name);
-            caption();
-            redraw();
-            return;
-        }
+        model.tabs[model.current].options.zoomed=false;
+        focus(model.current,pane);
     }
     void switchPane() {
-        auto paneId=choosePane(hwnd,settings,tabs,active());
+        auto paneId=choosePane(hwnd,settings,model.tabs,active());
         if (!IsWindow(hwnd) || !paneId) return;
-        for (size_t i=0;i<tabs.size();++i)
-            if (auto pane=tabs[i].root->findPane(paneId)) return focus(i,pane);
+        for (size_t i=0;i<model.tabs.size();++i)
+            if (auto pane=model.tabs[i].root->findPane(paneId)) return focus(i,pane);
         notice(L"该窗格已关闭");
     }
     void toggleZoom() {
-        auto& tab=tabs[current];
+        auto& tab=model.tabs[model.current];
         if (tab.root->pane) return notice(L"当前标签只有一个窗格");
         if (GetCapture()==hwnd) ReleaseCapture();
         tab.options.zoomed=!tab.options.zoomed;
@@ -617,54 +503,50 @@ class Window {
     }
     void restoreTab(unsigned actionId) {
         bool duplicate=actionId==DuplicateTab;
-        auto key=closedTabs.latest();
+        auto key=model.closed.latest();
         if (!duplicate && !key) return notice(L"没有可恢复的标签");
         if (actionId==RecentTabs) {
-            key=closedTabs.choose(hwnd,settings);
-            if (!key || !IsWindow(hwnd) || tabs.empty()) return;
+            key=model.closed.choose(hwnd,settings);
+            if (!key || !IsWindow(hwnd) || model.tabs.empty()) return;
         }
-        auto entry=closedTabs.find(key);
+        auto entry=model.closed.find(key);
         if (!duplicate && !entry) return notice(L"该记录已恢复或过期");
-        auto saved=duplicate?snapshotTab(tabs[current]):*entry;
-        if (tabs.size()>=MaxTabs || paneCount()+(saved.nodes.size()+1)/2>MaxPanes)
+        auto saved=duplicate?snapshotTab(model.tabs[model.current]):*entry;
+        if (model.tabs.size()>=MaxTabs || model.paneCount()+(saved.nodes.size()+1)/2>MaxPanes)
             return notice(L"标签或分屏数量已达上限");
         if (duplicate) {
             saved.options.pinned=false;
             if (!saved.options.name.empty() && saved.options.name.size()+5<=MaxTabName)
                 saved.options.name+=L" · 副本";
         }
-        size_t pos=0;
         bool fallback=false;
-        Pane* selected=nullptr;
-        auto tree=rebuild(saved.nodes,pos,selected,fallback);
-        auto index=saved.options.pinned?pinnedCount():tabs.size();
-        tabs.insert(tabs.begin()+index,Tab{std::move(tree),selected,std::move(saved.options)});
-        if (!duplicate) closedTabs.forget(key);
+        auto restored=launcher(content).restore(saved,fallback);
+        auto index=saved.options.pinned?model.pinnedCount():model.tabs.size();
+        model.tabs.insert(model.tabs.begin()+index,std::move(restored));
+        if (!duplicate) model.closed.forget(key);
         focus(index);
         notice(fallback?L"部分目录或程序已回退至本地终端":duplicate?L"已在新会话中复制标签布局":L"已重新打开标签");
     }
     void closeTab(size_t index) {
-        if (tabs.size()>1 && !endingSession) closedTabs.remember(tabs[index]);
         dragging=nullptr;
         movingTab.reset();
-        tabs.erase(tabs.begin()+index);
-        if (tabs.empty()) { if (!endingSession) workspace.discard(); DestroyWindow(hwnd); return; }
-        if (index<current || current==tabs.size()) --current;
-        focus(current);
+        model.remove(index,!endingSession);
+        if (model.tabs.empty()) { if (!endingSession) workspace.discard(); DestroyWindow(hwnd); return; }
+        focus(model.current);
     }
     void closePane(size_t index,Pane* p) {
-        auto& tab=tabs[index];
+        auto& tab=model.tabs[index];
         if (tab.root->pane) return closeTab(index);
         bool change=tab.focus==p;
         dragging=nullptr;
         removeLeaf(tab.root,p);
         if (tab.root->pane) tab.options.zoomed=false;
         if (change) tab.focus=tab.panes().front();
-        focus(current);
+        focus(model.current);
     }
     void output(UINT_PTR id) {
-        for (size_t i=0;i<tabs.size();++i) {
-            if (auto pane=tabs[i].root->findPane(id);pane && pane->session) {
+        for (size_t i=0;i<model.tabs.size();++i) {
+            if (auto pane=model.tabs[i].root->findPane(id);pane && pane->session) {
                 auto data=pane->session->read();
                 auto& screen=pane->screen;
                 auto old=screen.title;
@@ -680,17 +562,17 @@ class Window {
                     screen.feed("\r\n\x1b[0m[Process exited: "+std::to_string(*data.exitCode)+
                                 ". Press Enter to close.]\r\n");
                 }
-                if (i!=current && !tabs[i].unread && !data.bytes.empty()) {
-                    tabs[i].unread=true;
+                if (i!=model.current && !model.tabs[i].unread && !data.bytes.empty()) {
+                    model.tabs[i].unread=true;
                     redraw();
                 }
                 if (finding && pane==&active()) {
                     searchOutdated=true;
                     if (!searchScheduled) searchScheduled=SetTimer(hwnd,2,180,nullptr)!=0;
                 }
-                if (screen.title!=old && tabs[i].focus==pane) { caption(); redraw(); }
+                if (screen.title!=old && model.tabs[i].focus==pane) { caption(); redraw(); }
                 if (composing && pane==&active()) positionIme();
-                if (i==current && !browser.open && (!tabs[i].options.zoomed || pane==&active())) redraw();
+                if (i==model.current && !browser.open && (!model.tabs[i].options.zoomed || pane==&active())) redraw();
                 return;
             }
         }
@@ -698,7 +580,7 @@ class Window {
     void draw(HDC print=nullptr) {
         PAINTSTRUCT ps{};
         if (!print) BeginPaint(hwnd,&ps);
-        if (!tabs.empty() && (!IsIconic(hwnd) || print)) {
+        if (!model.tabs.empty() && (!IsIconic(hwnd) || print)) {
             renderer.begin(hwnd,settings.background,print);
             if (browser.open) {
                 browser.draw(renderer,client,settings);
@@ -711,14 +593,14 @@ class Window {
             renderer.fill({0,bar-1,client.w,1},settings.surface(15));
             for (size_t slot=0;slot<chrome.count;++slot) {
                 size_t i=chrome.first+slot;
-                auto& tab=tabs[i];
-                chrome.tab(renderer,settings,slot,tab.title(),i==current,tab.focus->remote,tab.unread,tab.options.pinned);
+                auto& tab=model.tabs[i];
+                chrome.tab(renderer,settings,slot,tab.title(),i==model.current,tab.focus->remote,tab.unread,tab.options.pinned);
             }
             std::wstring matchCount;
             if (finding) matchCount=std::to_wstring(hitIndex+1)+L" / "+std::to_wstring(hits.size());
             chrome.draw(renderer,settings,caseMatch,matchCount);
-            auto panes=tabs[current].panes();
-            bool zoomed=tabs[current].options.zoomed;
+            auto panes=model.tabs[model.current].panes();
+            bool zoomed=model.tabs[model.current].options.zoomed;
             if (panes.size()>1 && !zoomed) renderer.fill(content,settings.background==themes[0].background?0x374356:settings.surface(26));
             for (auto* p:panes) {
                 if (p->box.w<=0 || p->box.h<=0) continue;
@@ -727,7 +609,7 @@ class Window {
                     renderer.fill({p->box.x,p->box.y,p->box.w,2*s},settings.accent);
                 renderer.paint(p->screen,p->box,settings,p->id==inputPane,p->selection,false,blinkOff && !print);
             }
-            if (auto divider=dragging?dragging:tabs[current].dividerAt(chrome.pointerX,chrome.pointerY))
+            if (auto divider=dragging?dragging:model.tabs[model.current].dividerAt(chrome.pointerX,chrome.pointerY))
                 renderer.fill(divider->divider,settings.accent,0.72f);
             auto& p=active();
             float bottom=client.h-renderer.status;
@@ -744,6 +626,12 @@ class Window {
             if (status.empty()) {
                 if (auto b=chrome.hit(chrome.pointerX,chrome.pointerY)) status=b->hint+settings.keys.label(b->action,L"    ");
                 else if (dragging) status=L"调整分屏比例";
+                else if (auto slot=chrome.hoveredTab(renderer);slot && *slot<model.tabs.size()) {
+                    const auto& tab=model.tabs[*slot];
+                    status=std::to_wstring(*slot+1)+L"    "+std::wstring(tab.title());
+                    if (!tab.root->pane) status+=L"    ·    "+std::to_wstring(tab.panes().size())+L" 个窗格";
+                    if (!tab.focus->remote && !tab.focus->directory.empty()) status+=L"    ·    "+tab.focus->directory.wstring();
+                }
                 else if (!p.session) status=L"会话已结束    Enter 关闭";
                 else if (p.screen.offset()) status=L"历史记录    "+std::to_wstring(p.screen.offset())+L" / "+std::to_wstring(p.screen.historySize());
                 else if (p.selection) status=L"已选择文字"+settings.keys.label(Copy,L"    ");
@@ -751,57 +639,15 @@ class Window {
                 else if (p.remote) status=p.label;
                 else status=L"本地    /    "+p.label;
             }
-            bool roomy=client.w>=490*s;
-            float right=client.w-(roomy?218:105)*s;
-            renderer.text(status,{start,bottom,right-start-8*s,renderer.status},settings.surface(85));
-            if (roomy) renderer.text(L"UTF-8",{right,bottom,58*s,renderer.status},settings.surface(73));
-            auto grid=std::to_wstring(p.screen.columns())+L" × "+std::to_wstring(p.screen.lines());
-            renderer.text(grid,{client.w-(roomy?150:91)*s,bottom,86*s,renderer.status},settings.surface(85));
-            if (roomy) renderer.text(std::to_wstring(MulDiv(settings.size,100,initialSize))+L"%",
-                                     {client.w-60*s,bottom,58*s,renderer.status},settings.surface(85));
+            chrome.drawStatus(renderer,settings,client,status,start,initialSize,p.screen);
             if (gallery.open) gallery.draw(renderer,client);
             renderer.end(hwnd);
         }
         if (!print) EndPaint(hwnd,&ps);
     }
-    enum class CopyMode { normal, cursorLine, automatic };
     void copy(CopyMode mode=CopyMode::normal) try {
-        auto& p=active();
-        auto text=mode!=CopyMode::cursorLine && p.selection
-            ? p.screen.selection(p.selection->start,p.selection->end) : p.screen.cursorLine();
-        if (text.empty()) return notice(L"没有可复制的文字");
-        if (!clipboard::writeText(hwnd,text)) return notice(L"未能复制文字");
-        notice(L"已复制 "+std::to_wstring(text.size())+L" 个字符");
-        // Retain automatic selections for a subsequent "copy as picture".
-        if (mode!=CopyMode::automatic) p.selection.reset();
-        redraw();
+        notice(copyTerminalText(hwnd,active(),mode));
     } catch (const std::exception& ex) { notice(wide(ex.what())); }
-    void transcript(bool save) {
-        // Capture before opening the modal picker. While it pumps messages
-        // another tab may become active or the emitting process may exit.
-        auto text=active().screen.transcript();
-        if (text.empty()) return notice(L"当前窗格没有可导出的文字");
-        if (!save) {
-            if (!clipboard::writeText(hwnd,text)) throw std::runtime_error("无法复制输出");
-            return notice(L"已复制全部输出");
-        }
-        std::wstring path(32768,L'\0');
-        path.replace(0,10,L"my_cmd.txt");
-        OPENFILENAMEW dialog{sizeof(dialog)};
-        dialog.hwndOwner=hwnd;
-        dialog.lpstrFilter=L"UTF-8 文本\0*.txt\0日志文件\0*.log\0所有文件\0*.*\0";
-        dialog.lpstrTitle=L"导出当前窗格的终端输出";
-        dialog.lpstrDefExt=L"txt";
-        dialog.lpstrFile=path.data();
-        dialog.nMaxFile=DWORD(path.size());
-        dialog.Flags=OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST|OFN_OVERWRITEPROMPT;
-        if (!GetSaveFileNameW(&dialog)) {
-            if (CommDlgExtendedError()) throw std::runtime_error("无法选择输出文件");
-            return;
-        }
-        writeAtomic(path.c_str(),utf8(text),true,true);
-        notice(L"已保存 UTF-8 文本");
-    }
     void copyImage() try {
         auto& pane=active();
         auto size=clipboard::copyImage(hwnd,renderer,pane.screen,settings,pane.selection);
@@ -809,34 +655,14 @@ class Window {
     } catch (const std::exception& ex) { notice(wide(ex.what())); }
     void paste(bool image=false,bool singleLine=false) try {
         if (!active().session) return notice(L"当前会话已结束");
-        auto text=image?std::wstring{}:clipboard::readText(hwnd);
-        if (text.empty() && !singleLine && (image || clipboard::hasImage())) {
-            if (active().remote) return notice(L"远程窗格不粘贴本机图片路径，请用 SFTP 传输");
-            auto path=clipboard::saveImage(hwnd);
-            auto quoted=L"\""+path.wstring()+L"\"";
-            active().selection.reset();
-            active().send(pasteSequence(utf8(quoted),active().screen.bracketed));
-            return notice(L"已粘贴本地 PNG 路径    "+path.filename().wstring());
-        }
-        if (text.empty()) return notice(L"剪贴板中没有文字");
-        if (singleLine) text=flattenPaste(text);
-        UINT_PTR destination=active().id;
-        if (text.size()>5120 || text.find_first_of(L"\r\n")!=text.npos) {
-            auto preview=text.substr(0,300);
-            if (text.size()>preview.size()) preview+=L"…";
-            auto prompt=L"将粘贴 "+std::to_wstring(text.size())+
-                L" 个字符。换行可能立即执行命令，请确认以下内容。\r\n\r\n"+preview;
-            if (MessageBoxW(hwnd,prompt.c_str(),L"My Cmd · 确认粘贴",
-                            MB_ICONWARNING|MB_YESNO|MB_DEFBUTTON2)!=IDYES) return;
-        }
-        if (tabs.empty() || active().id!=destination) return;
-        active().selection.reset();
-        active().send(pasteSequence(utf8(text),active().screen.bracketed));
-        notice(L"已粘贴 "+std::to_wstring(text.size())+L" 个字符");
-        redraw();
+        auto destination=active().id;
+        auto payload=preparePaste(hwnd,active().remote,image,singleLine);
+        if (model.tabs.empty() || active().id!=destination || !active().session) return;
+        if (!payload.text.empty()) active().send(pasteSequence(utf8(payload.text),active().screen.bracketed));
+        if (!payload.feedback.empty()) notice(std::move(payload.feedback));
     } catch (const std::exception& ex) { notice(wide(ex.what())); }
     void action(unsigned id) {
-        if (tabs.empty()) return;
+        if (model.tabs.empty()) return;
         try {
             if (id>=ProfileBase && id-ProfileBase<settings.profiles.size())
                 return openRemote(settings.profiles[id-ProfileBase]);
@@ -855,18 +681,39 @@ class Window {
             case FindNext: runSearch(1); break;
             case ToggleCase: caseMatch=!caseMatch; runSearch(); break;
             case ToggleFullscreen: toggleFullscreen(); break;
+            case TerminalMenu: {
+                if (browser.open || gallery.open) break;
+                auto anchor=imeAnchor();
+                menu(anchor.x,anchor.y+int(renderer.line),Popup::terminal);
+                break;
+            }
+            case ResetBrowserLayout:
+                if (browser.open) browserAction(browser.key(hwnd,VK_F9,true,false));
+                break;
+            case ScrollTop: case ScrollBottom: {
+                auto& screen=active().screen;
+                active().selection.reset();
+                screen.scrollView(id==ScrollTop?screen.historySize():-screen.offset());
+                feedback.clear();
+                redraw();
+                break;
+            }
             case ClearHistory:
+                if (active().screen.alternate()) break;
                 active().screen.clearHistory();
                 active().selection.reset();
                 if (finding) runSearch();
                 notice(L"滚动历史已清除");
                 break;
-            case CopyHistory: transcript(false); break;
-            case SaveHistory: transcript(true); break;
+            case CopyHistory: case SaveHistory: {
+                auto info=exportTranscript(hwnd,active().screen,id==SaveHistory);
+                if (IsWindow(hwnd) && !info.empty()) notice(std::move(info));
+                break;
+            }
             case CommandPalette: {
                 auto paneId=active().id;
                 auto chosen=showCommands(hwnd,settings,commandState());
-                if (chosen && IsWindow(hwnd) && !tabs.empty() && active().id==paneId) action(chosen);
+                if (chosen && IsWindow(hwnd) && !model.tabs.empty() && active().id==paneId) action(chosen);
                 break;
             }
             case Preferences: {
@@ -885,7 +732,7 @@ class Window {
             }
             case ReloadSettings: {
                 auto updated=loadSettings(appDirectory()/L"settings.toml");
-                if (updated.history!=settings.history) for (auto& tab:tabs) for (auto* pane:tab.panes()) {
+                if (updated.history!=settings.history) for (auto& tab:model.tabs) for (auto* pane:tab.panes()) {
                     auto offset=pane->screen.offset();
                     pane->screen.setHistoryLimit(updated.history);
                     if (pane->screen.offset()!=offset) pane->selection.reset();
@@ -911,12 +758,38 @@ class Window {
             case FavoriteFolders: {
                 auto currentFolder=active().remote?std::filesystem::path{}:active().cwd();
                 auto path=chooseFavorite(hwnd,settings,currentFolder);
-                if (IsWindow(hwnd) && !path.empty() && !tabs.empty()) files(path);
+                if (IsWindow(hwnd) && !path.empty() && !model.tabs.empty()) files(path);
                 break;
             }
             case RecentTabs: case ReopenTab: case DuplicateTab: restoreTab(id); break;
-            case RenameTab: renameTab(); break;
-            case PinTab: togglePinned(); break;
+            case RenameTab: model.rename(hwnd,settings); if (IsWindow(hwnd)) { caption(); redraw(); } break;
+            case PinTab:
+                if (GetCapture()==hwnd) ReleaseCapture();
+                notice(model.togglePinned()?L"标签已固定到左侧":L"标签已取消固定");
+                layout();
+                break;
+            case PreviousTab:
+                if (auto index=model.previous()) focus(*index);
+                else notice(L"没有上次使用的标签");
+                break;
+            case MoveTabLeft: case MoveTabRight:
+                if (GetCapture()==hwnd) ReleaseCapture();
+                if (model.moveOne(id==MoveTabRight)) layout();
+                else notice(L"已到当前标签组边界");
+                break;
+            case CloseOthers: case CloseToLeft: case CloseToRight:
+                if (GetCapture()==hwnd) ReleaseCapture();
+                if (auto count=model.closeGroup(hwnd,id)) {
+                    focus(model.current);
+                    saveWindow();
+                    notice(L"已关闭 "+std::to_wstring(count)+L" 个标签"+settings.keys.label(RecentTabs,L"    最近关闭    "));
+                }
+                break;
+            case ResetDividers:
+                if (GetCapture()==hwnd) ReleaseCapture();
+                model.resetDividers();
+                layout();
+                break;
             case ZoomPane: toggleZoom(); break;
             case SwitchPane: switchPane(); break;
             case CopyDirectory: case TabHere: {
@@ -958,13 +831,13 @@ class Window {
             case Right: split(false); break;
             case Below: split(true); break;
             case NextPane: {
-                auto panes=tabs[current].panes();
+                auto panes=model.tabs[model.current].panes();
                 size_t i=std::find(panes.begin(),panes.end(),&active())-panes.begin();
-                focus(current,panes[(i+1)%panes.size()]);
+                focus(model.current,panes[(i+1)%panes.size()]);
                 break;
             }
-            case ClosePane: closePane(current,&active()); break;
-            case CloseTab: closeTab(current); break;
+            case ClosePane: closePane(model.current,&active()); break;
+            case CloseTab: closeTab(model.current); break;
             case SelectScreen: {
                 const auto& screen=active().screen;
                 active().selection=Selection{{0,0},{screen.columns()-1,screen.lines()-1}};
@@ -986,16 +859,26 @@ class Window {
         }
     }
     CommandState commandState() {
-        auto& tab=tabs[current];
-        auto& p=active();
-        return {tab.options.pinned,tab.options.zoomed,!tab.root->pane,p.remote,p.selection.has_value(),
-                fullscreen,!closedTabs.empty(),settings.ctrlOPreview && !p.remote && !p.screen.alternate(),
-                !p.pendingDirectory.empty()};
+        CommandState state;
+        model.describe(state);
+        const auto& pane=active();
+        auto& screen=pane.screen;
+        state.remote=pane.remote;
+        state.selection=pane.selection.has_value();
+        state.fullscreen=fullscreen;
+        state.previewKey=settings.ctrlOPreview && !pane.remote && !screen.alternate();
+        state.retry=!pane.pendingDirectory.empty();
+        state.canPasteText=pane.session && IsClipboardFormatAvailable(CF_UNICODETEXT);
+        state.canPasteImage=pane.session && !pane.remote && clipboard::hasImage();
+        state.history=screen.historySize()>0;
+        state.canScrollUp=screen.offset()<screen.historySize();
+        state.canScrollDown=screen.offset()>0;
+        return state;
     }
     void menu(int x,int y,Popup kind=Popup::main) {
         auto paneId=active().id;
         auto id=showMenu(hwnd,{x,y},kind,settings,commandState());
-        if (id && !tabs.empty() && active().id==paneId) action(id);
+        if (id && !model.tabs.empty() && active().id==paneId) action(id);
     }
     void zoom(int delta) {
         settings.size=delta ? std::clamp(settings.size+delta,10,40) : initialSize;
@@ -1003,7 +886,7 @@ class Window {
         layout();
     }
     bool key(unsigned vk) {
-        if (tabs.empty() || vk==VK_PROCESSKEY || vk==VK_PACKET) return false;
+        if (model.tabs.empty() || vk==VK_PROCESSKEY || vk==VK_PACKET) return false;
         if (composing) return false;
         blinkOff=false;
         bool ctrl=pressed(VK_CONTROL), shift=pressed(VK_SHIFT), alt=pressed(VK_MENU);
@@ -1027,6 +910,15 @@ class Window {
             else galleryKey(vk,shift);
             return true;
         }
+        if (!ctrl && !alt && shift && vk==VK_F10) { action(TerminalMenu); return true; }
+        if (ctrl && !alt && !shift && vk==VK_F6) { action(PreviousTab); return true; }
+        if (ctrl && shift && !alt) {
+            if (vk==VK_PRIOR || vk==VK_NEXT) { action(vk==VK_PRIOR?MoveTabLeft:MoveTabRight); return true; }
+            if ((vk==VK_HOME || vk==VK_END) && !active().screen.alternate()) {
+                action(vk==VK_HOME?ScrollTop:ScrollBottom);
+                return true;
+            }
+        }
         if (ctrl && alt && !shift && !pressed(VK_RMENU)) {
             if (auto id=settings.keys.action(vk,true)) { action(id); return true; }
         }
@@ -1039,9 +931,9 @@ class Window {
         if (alt && !ctrl && vk>=VK_LEFT && vk<=VK_DOWN) { arrow(vk,shift); return true; }
         if (ctrl && !alt) {
             if (vk==VK_OEM_COMMA) { action(shift?OpenSettings:Preferences); return true; }
-            if (vk>='1' && vk<='9' && vk-'1'<tabs.size()) { focus(vk-'1'); return true; }
+            if (vk>='1' && vk<='9' && vk-'1'<model.tabs.size()) { focus(vk-'1'); return true; }
             if (vk==VK_TAB) {
-                focus((current+(shift?tabs.size()-1:1))%tabs.size());
+                focus((model.current+(shift?model.tabs.size()-1:1))%model.tabs.size());
                 return true;
             }
             if (vk==VK_OEM_PLUS || vk==VK_ADD) { zoom(1); return true; }
@@ -1113,8 +1005,9 @@ class Window {
                 TRACKMOUSEEVENT ev{sizeof(ev),TME_LEAVE,hwnd,0};
                 chrome.tracking=TrackMouseEvent(&ev)!=0;
             }
-            auto& tab=tabs[current];
+            auto& tab=model.tabs[model.current];
             if (chrome.pointerY<renderer.bar || y<renderer.bar || tab.dividerAt(chrome.pointerX,chrome.pointerY)
+                || chrome.latest.contains(float(x),float(y)) || chrome.latest.contains(chrome.pointerX,chrome.pointerY)
                 || tab.dividerAt(float(x),float(y))) redraw();
             chrome.pointerX=float(x);
             chrome.pointerY=float(y);
@@ -1135,10 +1028,11 @@ class Window {
                 int slot=int((x-chrome.tabStart)/chrome.tabWidth);
                 if (slot>=0 && size_t(slot)<chrome.count) {
                     size_t target=chrome.first+size_t(slot);
-                    if (target!=*movingTab && target<tabs.size() &&
-                        tabs[target].options.pinned==tabs[current].options.pinned) {
+                    if (target!=*movingTab && target<model.tabs.size() &&
+                        model.tabs[target].options.pinned==model.tabs[model.current].options.pinned) {
                         movingTab=target;
-                        moveCurrent(target);
+                        model.moveCurrent(target);
+                        layout();
                     }
                 }
             }
@@ -1163,29 +1057,32 @@ class Window {
                 }
                 if (onTab) {
                     size_t slot=size_t(tx/chrome.tabWidth);
-                    bool pinned=tabs[chrome.first+slot].options.pinned;
+                    bool pinned=model.tabs[chrome.first+slot].options.pinned;
                     if (pinned && msg==WM_MBUTTONDOWN) return notice(L"已固定标签，请从右键菜单关闭");
                     if (!pinned && (msg==WM_MBUTTONDOWN || chrome.tabClose(renderer,slot).contains(float(x),float(y))))
                         closeTab(chrome.first+slot);
                     else {
                         focus(chrome.first+slot);
                         if (msg==WM_LBUTTONDBLCLK) return action(RenameTab);
-                        movingTab=current;
+                        movingTab=model.current;
                         SetCapture(hwnd);
                     }
                 }
                 return;
             }
-            if (y>=content.y+content.h) return;
+            if (y>=content.y+content.h) {
+                if (left && active().screen.offset() && chrome.latest.contains(float(x),float(y))) action(ScrollBottom);
+                return;
+            }
             if (finding) showSearch(false);
             SetFocus(hwnd);
-            if (left) if (auto node=tabs[current].dividerAt(float(x),float(y))) {
+            if (left) if (auto node=model.tabs[model.current].dividerAt(float(x),float(y))) {
                 if (msg==WM_LBUTTONDBLCLK) { node->ratio=0.5f; layout(); }
                 else { dragging=node; SetCapture(hwnd); }
                 return;
             }
-            for (Pane* p:tabs[current].panes()) if (p->box.contains(float(x),float(y))) {
-                if (p!=&active()) focus(current,p);
+            for (Pane* p:model.tabs[model.current].panes()) if (p->box.contains(float(x),float(y))) {
+                if (p!=&active()) focus(model.current,p);
                 break;
             }
         }
@@ -1207,7 +1104,11 @@ class Window {
             p.send(mouseSequence(button,pt.x,pt.y,release,p.screen.mouseSgr));
             return;
         }
-        if (right) { if (p.selection) copy(); else paste(); return; }
+        if (right) {
+            if (settings.rightClickMenu || (flags&MK_SHIFT)) return menu(x,y,Popup::terminal);
+            if (p.selection) copy(); else paste();
+            return;
+        }
         if (left) {
             DWORD now=GetTickCount();
             clickCount=lastPoint==pt && now-lastClick<=GetDoubleClickTime() ? clickCount%3+1 : 1;
@@ -1253,7 +1154,7 @@ class Window {
         POINT where{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
         ScreenToClient(hwnd,&where);
         if (where.y<renderer.bar) {
-            focus((current+(steps>0?tabs.size()-1:1))%tabs.size());
+            focus((model.current+(steps>0?model.tabs.size()-1:1))%model.tabs.size());
             return;
         }
         auto& p=active();
@@ -1342,10 +1243,10 @@ class Window {
                     return TRUE;
                 }
                 auto cursor=pos.y<renderer.bar || pos.y>=content.y+content.h ? IDC_ARROW : IDC_IBEAM;
-                if (chrome.hit(float(pos.x),float(pos.y)) ||
+                if (chrome.hit(float(pos.x),float(pos.y)) || chrome.latest.contains(float(pos.x),float(pos.y)) ||
                     (pos.y<renderer.bar && pos.x>=chrome.tabStart && pos.x<chrome.tabStart+chrome.count*chrome.tabWidth))
                     cursor=IDC_HAND;
-                if (!tabs.empty()) if (auto node=tabs[current].dividerAt(float(pos.x),float(pos.y)))
+                if (!model.tabs.empty()) if (auto node=model.tabs[model.current].dividerAt(float(pos.x),float(pos.y)))
                     cursor=node->stacked?IDC_SIZENS:IDC_SIZEWE;
                 SetCursor(LoadCursorW(nullptr,cursor));
                 return TRUE;
@@ -1354,7 +1255,7 @@ class Window {
         case WM_INPUTLANGCHANGE: positionIme(true); break;
         case WM_IME_STARTCOMPOSITION:
             composing=true;
-            if (!tabs.empty() && !browser.open && !gallery.open && !finding) {
+            if (!model.tabs.empty() && !browser.open && !gallery.open && !finding) {
                 active().selection.reset();
                 active().screen.scrollView(-active().screen.offset());
             }
@@ -1369,7 +1270,7 @@ class Window {
         case WM_IME_ENDCOMPOSITION: composing=false; redraw(); break;
         case WM_IME_NOTIFY: if (wp==IMN_OPENCANDIDATE) positionIme(); break;
         case WM_IME_REQUEST:
-            if (wp==IMR_QUERYCHARPOSITION && lp && !tabs.empty() && !browser.open && !gallery.open && !finding) {
+            if (wp==IMR_QUERYCHARPOSITION && lp && !model.tabs.empty() && !browser.open && !gallery.open && !finding) {
                 auto query=reinterpret_cast<IMECHARPOSITION*>(lp);
                 if (query->dwSize<sizeof(*query) || query->dwCharPos!=0) break;
                 query->pt=imeAnchor();
@@ -1383,7 +1284,7 @@ class Window {
             break;
         case WM_UNICHAR:
             if (wp==UNICODE_NOCHAR) return TRUE;
-            if (!tabs.empty() && !gallery.open && !browser.open && wp<=0x10ffff && !(wp>=0xd800 && wp<=0xdfff)) {
+            if (!model.tabs.empty() && !gallery.open && !browser.open && wp<=0x10ffff && !(wp>=0xd800 && wp<=0xdfff)) {
                 high=0;
                 if (wp>=0x10000) {
                     auto cp=wp-0x10000;
@@ -1403,19 +1304,26 @@ class Window {
         }
         case WM_CAPTURECHANGED: browser.release(); selecting=mouseDown=false; movingTab.reset(); dragging=nullptr; return 0;
         case WM_CLOSE:
-            if ((tabs.size()>1 || (!tabs.empty() && !tabs.front().root->pane)) &&
+            if ((model.tabs.size()>1 || (!model.tabs.empty() && !model.tabs.front().root->pane)) &&
                 MessageBoxW(hwnd,L"关闭窗口将结束所有标签页和窗格中的会话。继续？",L"My Cmd",
                             MB_ICONWARNING|MB_YESNO|MB_DEFBUTTON2)!=IDYES) return 0;
             saveWindow();
             break;
-        case WM_DESTROY: tabs.clear(); PostQuitMessage(0); return 0;
+        case WM_DESTROY: model.tabs.clear(); PostQuitMessage(0); return 0;
         case PreviewReady:
-            if (browser.open && !tabs.empty()) { browser.receive(); caption(); redraw(); }
+            if (browser.open && !model.tabs.empty()) { browser.receive(); caption(); redraw(); }
             return 0;
         case OutputReady: output(wp); return 0;
         }
-        if (!tabs.empty()) {
+        if (!model.tabs.empty()) {
             switch (msg) {
+            case WM_CONTEXTMENU:
+                if (lp==-1 && reinterpret_cast<HWND>(wp)==hwnd) {
+                    if (browser.open) browserAction(browser.key(hwnd,VK_F10,false,true));
+                    else action(TerminalMenu);
+                    return 0;
+                }
+                break;
             case WM_COMMAND:
                 if (lp && reinterpret_cast<HWND>(lp)==searchEdit) {
                     if (HIWORD(wp)==EN_CHANGE && finding) searchScheduled=SetTimer(hwnd,2,80,nullptr)!=0;

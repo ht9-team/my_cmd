@@ -6,6 +6,10 @@
 struct CommandState {
     bool pinned=false,zoomed=false,split=false,remote=false,selection=false;
     bool fullscreen=false,closed=false,previewKey=false,retry=false;
+    bool moveLeft=false,moveRight=false,previous=false;
+    unsigned leftCount=0,rightCount=0;
+    bool canPasteText=false,canPasteImage=false;
+    bool history=false,canScrollUp=false,canScrollDown=false;
 };
 struct Command {
     unsigned id;

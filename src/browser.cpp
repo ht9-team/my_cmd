@@ -138,6 +138,8 @@ void Browser::copy(HWND window,bool path) try {
     }
 } catch (const std::exception& e) { hint=wide(e.what()); }
 Browser::Result Browser::key(HWND window,unsigned vk,bool ctrl,bool shift,bool alt) {
+    if (vk==VK_F10 && shift && !ctrl && !alt)
+        return contextMenu({LONG(body.x+24*scale),LONG(body.y+8*scale)});
     if (vk==VK_ESCAPE && !matches.empty()) {
         matches.clear();
         seekHit=false;
@@ -146,7 +148,7 @@ Browser::Result Browser::key(HWND window,unsigned vk,bool ctrl,bool shift,bool a
     }
     if (vk==VK_ESCAPE) return Result::exit;
     if (ctrl && vk=='O') return Result::pick;
-    if (vk==VK_F9) { toggleSidebar(); return Result::stay; }
+    if (vk==VK_F9) { if (ctrl) resetView(); else toggleSidebar(); return Result::stay; }
     if (listing) return Result::unchanged;
     if (alt && !ctrl && (vk==VK_LEFT || vk==VK_RIGHT || vk==VK_UP)) {
         if (vk==VK_UP) parent();
@@ -215,10 +217,15 @@ bool Browser::clickable(float x,float y) const {
 }
 Browser::Result Browser::mouse(HWND window,UINT msg,float x,float y) {
     if (resizing && (msg==WM_MOUSEMOVE || msg==WM_LBUTTONUP)) {
-        preferredWidth=std::clamp(x/scale,110.f,560.f);
-        if (msg==WM_LBUTTONUP) { resizing=false; ReleaseCapture(); }
+        view.width=int(std::lround(std::clamp(x/scale,110.f,560.f)));
+        if (msg==WM_LBUTTONUP) {
+            resizing=false;
+            ReleaseCapture();
+            saveView({view.order,originalWidth,view.hidden});
+        }
         return Result::stay;
     }
+    if (msg==WM_RBUTTONDOWN && !dragging && !resizing) return contextMenu({LONG(x),LONG(y)});
     auto hit=list.contains(x,y)?first+int((y-list.y)/(32*scale)):-1;
     int next=hit>=int(items.size())?-1:hit;
     auto button=control(x,y);
@@ -230,8 +237,11 @@ Browser::Result Browser::mouse(HWND window,UINT msg,float x,float y) {
     if (msg!=WM_LBUTTONDOWN && msg!=WM_LBUTTONDBLCLK) return Result::stay;
     if (button==&sidebarButton) { toggleSidebar(); return Result::stay; }
     if (button==&divider) {
-        if (msg==WM_LBUTTONDBLCLK) preferredWidth=0;
-        else { resizing=true; SetCapture(window); }
+        if (msg==WM_LBUTTONDBLCLK) {
+            auto before=view;
+            view.width=0;
+            saveView(before);
+        } else { originalWidth=view.width; resizing=true; SetCapture(window); }
         return Result::stay;
     }
     if (close.contains(x,y)) return Result::exit;
@@ -495,7 +505,7 @@ void Browser::draw(Renderer& r,Rect client,const Settings& t) {
     try {
         if (loading) r.text(L"正在加载…",{body.x+24*s,body.y+24*s,body.w-48*s,40*s},muted);
         else if (!error.empty() || index<0 || items[index].directory || (!image && document.blocks.empty())) {
-            auto message=!error.empty()?error:index<0?(items.empty()?L"此目录为空":hidden?L"按 F9 展开文件列表":L"选择左侧文件查看内容"):
+            auto message=!error.empty()?error:index<0?(items.empty()?L"此目录为空":view.hidden?L"按 F9 展开文件列表":L"选择左侧文件查看内容"):
                 items[index].directory?L"双击或按 Enter 进入文件夹":L"空文件";
             r.icon(Icon::Folder,{body.x+20*s,body.y+24*s,32*s,34*s},accent);
             r.text(message,{body.x+57*s,body.y+24*s,body.w-70*s,34*s},muted);

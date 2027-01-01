@@ -14,71 +14,8 @@
 #include <stdexcept>
 #include <string>
 
-struct App {
-    PROCESS_INFORMATION pi{};
-    HWND window=nullptr;
-    ~App() {
-        if (!pi.hProcess) return;
-        if (window) PostMessageW(window,WM_CLOSE,0,0);
-        if (WaitForSingleObject(pi.hProcess,2000)==WAIT_TIMEOUT) TerminateProcess(pi.hProcess,1);
-        CloseHandle(pi.hProcess);
-        CloseHandle(pi.hThread);
-    }
-    template<class Condition> void wait(Condition ready,const char* description,bool quiet=false,DWORD timeout=8000) {
-        auto deadline=GetTickCount64()+timeout;
-        while (GetTickCount64()<deadline) {
-            if (ready()) {
-                if (!quiet) std::cout<<description<<" OK"<<std::endl;
-                return;
-            }
-            if (!pi.hProcess) { Sleep(50); continue; }
-            if (WaitForSingleObject(pi.hProcess,50)==WAIT_OBJECT_0) {
-                DWORD status=0;
-                GetExitCodeProcess(pi.hProcess,&status);
-                std::cerr<<"Unexpected GUI exit 0x"<<std::hex<<status<<std::dec<<std::endl;
-                break;
-            }
-        }
-        if (window) std::wcerr<<L"Timed out in window "<<pi.dwProcessId<<L": "<<caption()<<std::endl;
-        throw std::runtime_error(description);
-    }
-    void launch(const wchar_t* exe,const std::wstring& args=L"cmd.exe /D /Q") {
-        std::wstring command=L"\""+std::wstring(exe)+L"\" "+args;
-        STARTUPINFOW si{sizeof(si)};
-        if (!CreateProcessW(exe,command.data(),nullptr,nullptr,FALSE,0,nullptr,nullptr,&si,&pi))
-            throw std::runtime_error("CreateProcess");
-        wait([&] {
-            EnumWindows([](HWND w,LPARAM context)->BOOL {
-                auto& app=*reinterpret_cast<App*>(context);
-                DWORD id=0;
-                GetWindowThreadProcessId(w,&id);
-                if (id!=app.pi.dwProcessId || !IsWindowVisible(w)) return TRUE;
-                wchar_t name[80]{};
-                GetClassNameW(w,name,80);
-                if (std::wstring(name)==L"MyCmdWindow") { app.window=w; return FALSE; }
-                return TRUE;
-            },reinterpret_cast<LPARAM>(this));
-            return window!=nullptr;
-        },"Win32 window");
-    }
-    void send(UINT msg,WPARAM wp,LPARAM lp=0) {
-        DWORD_PTR result=0;
-        if (!SendMessageTimeoutW(window,msg,wp,lp,SMTO_ABORTIFHUNG,3500,&result))
-            throw std::runtime_error("Window is not responding");
-    }
-    void type(const std::wstring& command,bool keyboard=false) {
-        for (wchar_t c:command) send(WM_CHAR,c);
-        // Keep synthetic characters and CR in the same queue for multi-command scenarios.
-        if (!keyboard) return send(WM_CHAR,L'\r');
-        PostMessageW(window,WM_KEYDOWN,VK_RETURN,1);
-        PostMessageW(window,WM_KEYUP,VK_RETURN,1);
-    }
-    std::wstring caption() {
-        wchar_t text[1024]{};
-        GetWindowTextW(window,text,1024);
-        return text;
-    }
-};
+#include "gui_app.hpp"
+
 // Launched inside the packaged terminal to exercise the real UTF-16/UTF-8 boundary.
 // Checking both the console input and selected screen text catches errors in either direction.
 static int probe(const wchar_t* eventName) {
@@ -128,7 +65,7 @@ static int probe(const wchar_t* eventName) {
     CloseHandle(gate);
     return status==WAIT_OBJECT_0 ? 0 : 16;
 }
-static bool checkClipboard(HWND expectedOwner,const wchar_t* expected=L"回显成功 ABC-42") {
+bool checkClipboard(HWND expectedOwner,const wchar_t* expected) {
     if (GetClipboardOwner()!=expectedOwner) return false;
     if (!OpenClipboard(nullptr)) return false;
     HANDLE h=GetClipboardData(CF_UNICODETEXT);
@@ -172,7 +109,7 @@ static void putBitmap(HWND owner) {
     CloseClipboard();
     if (!ok) throw std::runtime_error("Cannot set test bitmap");
 }
-static int capture(HWND window,const char* name,int px=-1,int py=-1) {
+int capture(HWND window,const char* name,int px,int py) {
     RECT rc{};
     GetClientRect(window,&rc);
     HDC dc=CreateCompatibleDC(nullptr);
@@ -278,13 +215,13 @@ static HWND actionDialog(App& app,unsigned id,int child) {
     },"Native action dialog");
     return dlg;
 }
-static void nameTab(App& app,const wchar_t* name) {
+void nameTab(App& app,const wchar_t* name) {
     auto dlg=actionDialog(app,RenameTab,IDC_TABNAME);
     SendDlgItemMessageW(dlg,IDC_TABNAME,WM_SETTEXT,0,reinterpret_cast<LPARAM>(name));
     PostMessageW(dlg,WM_COMMAND,IDOK,0);
     app.wait([&]{return !IsWindow(dlg) && app.caption().find(name)!=std::wstring::npos;},"Apply tab name");
 }
-static HWND filterPanes(App& app,const wchar_t* query,int expected) {
+HWND filterPanes(App& app,const wchar_t* query,int expected) {
     auto dlg=actionDialog(app,SwitchPane,IDC_QUERY);
     SendDlgItemMessageW(dlg,IDC_QUERY,WM_SETTEXT,0,reinterpret_cast<LPARAM>(query));
     auto found=SendDlgItemMessageW(dlg,IDC_RESULTS,LB_GETCOUNT,0,0);
@@ -350,6 +287,9 @@ static void checkPreferences(App& app) {
         throw std::runtime_error("Canceled draft leaked");
     click(IDC_STARTUP);
     click(IDC_INHERIT);
+    if (checked(IDC_RIGHT_CLICK) || !checked(IDC_REMEMBER_LAYOUT)) throw std::runtime_error("Mouse and layout defaults");
+    click(IDC_RIGHT_CLICK);
+    click(IDC_REMEMBER_LAYOUT);
     set(IDC_HISTORY,L"6543");
     capture(dlg,"settings-startup.bmp");
     click(IDC_APPEARANCE);
@@ -456,7 +396,8 @@ static void preview(App& app,const wchar_t* exe) {
     drag(client.right/2,client.right*2/5);
     int adjusted=capture(app.window,"adjusted.bmp");
     if (std::abs(adjusted-client.right*2/5)>10) throw std::runtime_error("Divider drag did not change layout");
-    drag(adjusted+2,client.right/2);
+    app.send(WM_COMMAND,ResetDividers);
+    if (std::abs(capture(app.window,nullptr)-client.right/2)>10) throw std::runtime_error("Reset all dividers");
     std::cout<<"Divider drag and restore OK"<<std::endl;
     app.send(WM_COMMAND,SearchBuffer);
     auto edit=GetDlgItem(app.window,IDC_SEARCH);
@@ -474,6 +415,8 @@ static void preview(App& app,const wchar_t* exe) {
     app.send(WM_COMMAND,ZoomPane);
     if (capture(app.window,"zoomed.bmp")>=0) throw std::runtime_error("Divider still visible when zoomed");
     auto picker=filterPanes(app,L"",3);
+    if (SendDlgItemMessageW(picker,IDC_RESULTS,LB_GETCURSEL,0,0)!=1)
+        throw std::runtime_error("Select active pane in picker");
     capture(picker,"pane-picker.bmp");
     SendDlgItemMessageW(picker,IDC_QUERY,WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"build output"));
     if (SendDlgItemMessageW(picker,IDC_RESULTS,LB_GETCOUNT,0,0)!=1) throw std::runtime_error("Pane title filter");
@@ -544,6 +487,8 @@ static void preview(App& app,const wchar_t* exe) {
     app.send(WM_COMMAND,CloseTab);
     auto reopened=dialog(Preferences,IDC_HISTORY);
     if (optionValue(reopened,IDC_LINEHEIGHT)!=145 || optionValue(reopened,IDC_PADDING)!=11 ||
+        SendDlgItemMessageW(reopened,IDC_RIGHT_CLICK,BM_GETCHECK,0,0)!=BST_CHECKED ||
+        SendDlgItemMessageW(reopened,IDC_REMEMBER_LAYOUT,BM_GETCHECK,0,0)!=BST_UNCHECKED ||
         SendDlgItemMessageW(reopened,IDC_INHERIT,BM_GETCHECK,0,0)!=BST_CHECKED)
         throw std::runtime_error("Reopened layout or inherited directory setting");
     SendDlgItemMessageW(reopened,IDC_KEYMAP,BM_CLICK,0,0);
@@ -564,6 +509,7 @@ static void preview(App& app,const wchar_t* exe) {
     std::cout<<"Reopened cursor shape, blink and color emoji OK\n";
     PostMessageW(reopened,WM_COMMAND,IDCANCEL,0);
     app.wait([&]{return !IsWindow(reopened);},"Persisted shortcut swap and history length");
+    checkContextMenu(app,WM_RBUTTONDOWN,MK_RBUTTON,MAKELPARAM(72,145));
     app.send(WM_COMMAND,ShowThemes);
     if (capture(app.window,"themes.bmp",3,3)!=0x111823) throw std::runtime_error("Missing theme gallery");
     auto press=[&](int vk){
@@ -1168,6 +1114,64 @@ static void checkViewer(const wchar_t* exe) {
     sortBy(L"modified newest",2,true);
     ready(L"README.md");
     capture(app.window,"by-date.bmp");
+    checkContextMenu(app,WM_RBUTTONDOWN,MK_RBUTTON,point(px(430),182));
+    app.send(WM_LBUTTONDOWN,MK_LBUTTON,point(side,210));
+    app.send(WM_MOUSEMOVE,MK_LBUTTON,point(dragX,210));
+    app.send(WM_LBUTTONUP,0,point(dragX,210));
+    press(VK_F9);
+    auto launchViewer=[&](App& other,const wchar_t* executable) {
+        other.launch(executable,L"--view \""+(dir/L"README.md").wstring()+L"\"");
+        MoveWindow(other.window,5,5,1020,750,TRUE);
+        other.wait([&]{return other.caption().find(L"README.md")!=std::wstring::npos;},"Second viewer ready");
+    };
+    auto verifyDefault=[&](App& other) {
+        if (capture(other.window,nullptr,3,px(97))!=originalColor ||
+            capture(other.window,nullptr,side+px(50),px(97))==originalColor)
+            throw std::runtime_error("Expected automatic width and visible file list");
+    };
+    {
+        auto isolated=userRoot/L"no-remember";
+        fs::create_directories(isolated);
+        auto copy=isolated/L"viewer.exe";
+        fs::copy_file(exe,copy,fs::copy_options::overwrite_existing);
+        std::ofstream(isolated/L"settings.toml")<<"remember_browser_layout = false\n";
+        App local;
+        launchViewer(local,copy.c_str());
+        verifyDefault(local);
+        local.send(WM_COMMAND,ResetBrowserLayout);
+    }
+    {
+        App restored;
+        launchViewer(restored,exe);
+        auto h=restored.window;
+        if (capture(h,nullptr,3,px(97))==originalColor) throw std::runtime_error("Hidden sidebar was not restored");
+        restored.send(WM_LBUTTONDOWN,MK_LBUTTON,point(px(21),25));
+        restored.send(WM_LBUTTONUP,0,point(px(21),25));
+        if (capture(h,"restored-sidebar.bmp",side+px(50),px(97))!=originalColor)
+            throw std::runtime_error("Saved sidebar width not restored");
+        PostMessageW(h,WM_LBUTTONDOWN,MK_LBUTTON,point(px(65),71));
+        PostMessageW(h,WM_LBUTTONUP,0,point(px(65),71));
+        HWND dlg=nullptr;
+        restored.wait([&] {
+            dlg=GetWindow(h,GW_ENABLEDPOPUP);
+            return dlg && dlg!=h && GetDlgItem(dlg,IDC_RESULTS);
+        },"Restored file order picker");
+        if (SendDlgItemMessageW(dlg,IDC_RESULTS,LB_GETCURSEL,0,0)!=2)
+            throw std::runtime_error("File order lost across processes");
+        PostMessageW(dlg,WM_COMMAND,IDCANCEL,0);
+        restored.wait([&]{return !IsWindow(dlg);},"Keep restored order");
+        restored.send(WM_COMMAND,ResetBrowserLayout);
+        verifyDefault(restored);
+    }
+    {
+        App reset;
+        launchViewer(reset,exe);
+        verifyDefault(reset);
+    }
+    app.send(WM_COMMAND,ResetBrowserLayout);
+    activeOrder=0;
+    capture(app.window,nullptr);
+    std::cout<<"Restored file order, hidden sidebar, width, disabled persistence and reset OK\n";
     sortBy(L"modified oldest",3);
     sortBy(L"name asc",0);
     std::cout<<"Resizable and collapsible file sidebar, sort picker and shared favorites OK\n";
@@ -1433,6 +1437,10 @@ int wmain(int argc,wchar_t** argv) {
         if (argc!=2 && argc!=3) return 2;
         if (argc==3 && std::wstring(argv[2])==L"--stress") {
             stress(argv[1]);
+            return 0;
+        }
+        if (argc==3 && std::wstring(argv[2])==L"--manage") {
+            checkTabManagement(argv[1]);
             return 0;
         }
         if (argc==3 && std::wstring(argv[2])==L"--viewer") {

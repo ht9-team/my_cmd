@@ -1,5 +1,6 @@
 #pragma once
 #include "renderer.hpp"
+#include "browser_layout.hpp"
 #include "preview.hpp"
 #include "navigation.hpp"
 #include <wincodec.h>
@@ -10,7 +11,7 @@ class Browser {
     template<class T> using Ptr=Microsoft::WRL::ComPtr<T>;
     PreviewLoader loader;
     HWND owner=nullptr;
-    const Theme* theme=nullptr;
+    const Settings* theme=nullptr;
     FolderTrail trail;
     Travel pending=Travel::open;
     bool interrupted=false;
@@ -23,9 +24,11 @@ class Browser {
     void drawSidebar(Renderer& r,const Settings& settings,float top,float bar);
     std::wstring statusText() const;
     void toggleSidebar();
-    FileOrder order=FileOrder::name;
-    bool truncated=false,favorite=false,hidden=false,resizing=false;
-    float preferredWidth=0;
+    BrowserLayout view;
+    bool rememberLayout=false,truncated=false,favorite=false,resizing=false;
+    int originalWidth=0;
+    void saveView(BrowserLayout before,bool reset=false);
+    void resetView();
     Rect sidebarButton,divider,sortButton,star,bookmarks;
     bool loading=false,listing=false;
     uintmax_t requestedPage=0,pageCount=1;
@@ -77,7 +80,7 @@ public:
     enum class Result { unchanged,stay,exit,terminal,pick };
     bool open=false;
     const Path& directory() const { return folder; }
-    void attach(HWND hwnd,const Theme& colors) { owner=hwnd; theme=&colors; }
+    void attach(HWND hwnd,const Settings& settings);
     void browse(const Path& path,const Path& focus={},bool refresh=false);
     void receive();
     std::wstring title() const;
@@ -88,6 +91,7 @@ public:
     bool resizingAt(float x,float y) const { return resizing || divider.contains(x,y); }
     void leave() { hovered=nullptr; hover=-1; }
     Result mouse(HWND window,UINT msg,float x,float y);
+    Result contextMenu(POINT point);
     void wheel(float x,float y,int steps,bool ctrl);
     void release() { dragging=resizing=false; }
     void dismiss();

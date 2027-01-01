@@ -67,8 +67,12 @@ namespace {
 struct Target {
     UINT_PTR key;
     std::wstring title,group,path,extra;
+    bool active=false;
 };
 UINT_PTR pick(HWND owner,const Theme& theme,const std::vector<Target>& targets,bool closed) {
+    unsigned preferred=0;
+    if (!closed) for (size_t i=0;i<targets.size();++i)
+        if (targets[i].active) preferred=unsigned(i+1);
     auto id=showPicker(owner,theme,closed?L"最近关闭的标签":L"标签和窗格",
         closed?L"按标签名或目录查找关闭的标签":L"按标签名、程序标题或目录筛选",
         [&](std::wstring_view query,bool) {
@@ -79,7 +83,7 @@ UINT_PTR pick(HWND owner,const Theme& theme,const std::vector<Target>& targets,b
                     rows.push_back({unsigned(i+1),t.title,t.group,t.path});
             }
             return rows;
-        },{},nullptr,closed?L"恢复":L"定位");
+        },{},nullptr,closed?L"恢复":L"定位",256,preferred);
     return id && id<=targets.size()?targets[id-1].key:0;
 }
 }
@@ -97,7 +101,7 @@ UINT_PTR choosePane(HWND owner,const Theme& theme,const std::vector<Tab>& tabs,c
             if (!tab.options.name.empty()) label+=tab.options.name+L"  ·  ";
             label+=pane.tabTitle();
             targets.push_back({pane.id,std::move(label),std::move(number),
-                               pane.remote?L"":pane.cwd().wstring(),pane.label});
+                               pane.remote?L"":pane.cwd().wstring(),pane.label,&pane==&active});
         }
     }
     return pick(owner,theme,targets,false);

@@ -92,3 +92,35 @@ void Chrome::tab(Renderer& r,const Settings& colors,size_t slot,std::wstring_vie
     } else if (unread && !over && !active) r.dot(close.x+12*s,r.bar/2,3.5f*s,colors.accent);
     else r.icon(Icon::Close,close,over?colors.foreground:colors.surface(70));
 }
+
+std::optional<size_t> Chrome::hoveredTab(const Renderer& renderer) const {
+    float x=pointerX-tabStart;
+    if (pointerY<0 || pointerY>=renderer.bar || x<0 || tabWidth<=0 || x>=count*tabWidth) return {};
+    return first+size_t(x/tabWidth);
+}
+void Chrome::drawStatus(Renderer& r,const Settings& settings,Rect client,std::wstring_view status,
+                        float start,int initialSize,const Screen& screen) {
+    float s=r.scale,bottom=client.h-r.status;
+    bool roomy=client.w>=490*s;
+    float right=client.w-(roomy?218:105)*s;
+    latest={};
+    if (screen.offset()>0) {
+        bool showGrid=client.w>=620*s;
+        if (!showGrid) right=client.w;
+        right-=118*s;
+        latest={right,bottom+2*s,110*s,r.status-4*s};
+        r.rounded(latest,5*s,settings.accent,latest.contains(pointerX,pointerY)?0.25f:0.12f);
+        r.icon(Icon::Down,{latest.x+2*s,bottom,24*s,r.status},settings.accent);
+        r.text(L"回到最新输出",{latest.x+25*s,bottom,84*s,r.status},settings.accent);
+        if (!showGrid) {
+            r.text(status,{start,bottom,right-start-8*s,r.status},settings.surface(85));
+            return;
+        }
+    }
+    r.text(status,{start,bottom,right-start-8*s,r.status},settings.surface(85));
+    if (roomy) r.text(L"UTF-8",{client.w-218*s,bottom,58*s,r.status},settings.surface(73));
+    auto grid=std::to_wstring(screen.columns())+L" × "+std::to_wstring(screen.lines());
+    r.text(grid,{client.w-(roomy?150:91)*s,bottom,86*s,r.status},settings.surface(85));
+    if (roomy) r.text(std::to_wstring(MulDiv(settings.size,100,initialSize))+L"%",
+                      {client.w-60*s,bottom,58*s,r.status},settings.surface(85));
+}

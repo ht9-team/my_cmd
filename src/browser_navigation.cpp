@@ -6,6 +6,31 @@
 #include <algorithm>
 #include <utility>
 
+void Browser::attach(HWND hwnd,const Settings& settings) {
+    owner=hwnd;
+    theme=&settings;
+    rememberLayout=settings.rememberLayout;
+    if (!open && rememberLayout) {
+        try { view=readBrowserLayout(); }
+        catch (const std::exception&) { view={}; }
+    }
+}
+void Browser::saveView(BrowserLayout before,bool reset) {
+    if (!rememberLayout) return;
+    try { writeBrowserLayout(before,view,reset); }
+    catch (const std::exception&) { hint=L"本次布局未保存，请检查 FileBrowser.toml"; }
+}
+void Browser::resetView() {
+    if (listing) return;
+    if (resizing) { resizing=false; ReleaseCapture(); }
+    auto before=view;
+    view={};
+    if (before.order!=view.order) index=orderFiles(items,view.order,selected);
+    leave();
+    reveal();
+    hint=L"已恢复自动宽度、显示侧栏和名称升序";
+    saveView(before,true);
+}
 void Browser::pick(HWND window,const Path& start) {
     std::wstring buffer(32768,0);
     OPENFILENAMEW o{sizeof(o)};
@@ -20,7 +45,7 @@ void Browser::pick(HWND window,const Path& start) {
 }
 void Browser::browse(const Path& requested,const Path& focus,bool refresh) {
     ++revision;
-    loader.submit(owner,{PreviewRequest::list,requested,focus,0,false,refresh,order});
+    loader.submit(owner,{PreviewRequest::list,requested,focus,0,false,refresh,view.order});
     interrupted=interrupted || (loading && !listing);
     pending=refresh?Travel::refresh:Travel::open;
     open=listing=loading=true;
@@ -165,19 +190,21 @@ void Browser::chooseOrder() try {
             for (size_t i=0;i<std::size(orderNames);++i) {
                 auto terms=std::wstring(labels[i])+L" "+orderNames[i]+L" "+aliases[i];
                 if (matchesTerms(terms,query))
-                    rows.push_back({unsigned(i+1),orderNames[i],labels[i],i==size_t(order)?L"当前":L""});
+                    rows.push_back({unsigned(i+1),orderNames[i],labels[i],i==size_t(view.order)?L"当前":L""});
             }
             return rows;
-        },{},nullptr,L"排序",256,unsigned(order)+1);
+        },{},nullptr,L"排序",256,unsigned(view.order)+1);
     if (!open || revision!=stamp || !chosen || chosen>std::size(orderNames)) return;
-    if (order==FileOrder(chosen-1)) return;
-    order=FileOrder(chosen-1);
-    index=orderFiles(items,order,selected);
+    if (view.order==FileOrder(chosen-1)) return;
+    auto before=view;
+    view.order=FileOrder(chosen-1);
+    index=orderFiles(items,view.order,selected);
     hover=-1;
     hovered=nullptr;
     first=0;
     reveal();
-    hint=std::wstring(L"排序    ")+orderNames[size_t(order)]+L"    ·    文件夹优先";
+    hint=std::wstring(L"排序    ")+orderNames[size_t(view.order)]+L"    ·    文件夹优先";
+    saveView(before);
 } catch (const std::exception& e) { hint=wide(e.what()); }
 
 void Browser::favorites(bool toggle) try {
@@ -199,9 +226,11 @@ void Browser::favorites(bool toggle) try {
 } catch (const std::exception& e) { hint=wide(e.what()); }
 
 void Browser::toggleSidebar() {
-    hidden=!hidden;
+    auto before=view;
+    view.hidden=!view.hidden;
     if (resizing) { resizing=false; ReleaseCapture(); }
     leave();
-    if (!hidden) reveal();
-    hint=hidden?L"已隐藏文件列表    F9 展开":L"拖动分隔线调整宽度，双击恢复默认";
+    if (!view.hidden) reveal();
+    hint=view.hidden?L"已隐藏文件列表    F9 展开":L"拖动分隔线调整宽度，双击恢复默认";
+    saveView(before);
 }

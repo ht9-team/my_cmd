@@ -68,6 +68,8 @@ Settings loadSettings(const std::filesystem::path& path) {
     result.shell = wide(shell);
     result.font = wide(font);
     read("copy_on_select",result.copyOnSelect);
+    read("right_click_menu",result.rightClickMenu);
+    read("remember_browser_layout",result.rememberLayout);
     read("inherit_directory",result.inheritDirectory);
     read("ctrl_o_preview",result.ctrlOPreview);
     read("ctrl_v_paste",result.ctrlVPaste);
@@ -222,6 +224,8 @@ void savePreferences(const std::filesystem::path& path,const Settings& before,co
     string("default_workspace",before.defaultWorkspace.wstring(),updated.defaultWorkspace.wstring());
     flag("restore_sessions",before.restoreSessions,updated.restoreSessions);
     flag("copy_on_select",before.copyOnSelect,updated.copyOnSelect);
+    flag("right_click_menu",before.rightClickMenu,updated.rightClickMenu);
+    flag("remember_browser_layout",before.rememberLayout,updated.rememberLayout);
     flag("inherit_directory",before.inheritDirectory,updated.inheritDirectory);
     flag("ctrl_o_preview",before.ctrlOPreview,updated.ctrlOPreview);
     flag("ctrl_v_paste",before.ctrlVPaste,updated.ctrlVPaste);

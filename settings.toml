@@ -18,6 +18,8 @@ default_workspace = ''  # optional TOML file when there is no session to resume
 inherit_directory = false # use the active local folder for new tabs
 restore_sessions = true # restore saved windows on first normal launch
 copy_on_select = false
+right_click_menu = false # Shift+right click always opens the terminal menu
+remember_browser_layout = true # remember file order, sidebar visibility and width per user
 ctrl_o_preview = true   # local shells only, ignored in full-screen apps
 ctrl_v_paste = true     # false passes Ctrl+V to the foreground program
 

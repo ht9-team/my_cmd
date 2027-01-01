@@ -112,6 +112,7 @@ struct PreviewLoader::State {
         auto path=fs::absolute(req.path).lexically_normal();
         if (path!=path.root_path() && !path.has_filename()) path=path.parent_path();
         bool directory=fs::is_directory(path);
+        if (!directory && !fs::is_regular_file(path)) throw std::runtime_error("文件不存在或无法访问");
         out.folder=directory?path:path.parent_path();
         auto& items=out.items;
         for (auto& entry:fs::directory_iterator(out.folder)) {
@@ -131,7 +132,6 @@ struct PreviewLoader::State {
         for (int i=0;i<int(items.size());++i)
             if (!_wcsicmp(focus.c_str(),items[i].path.c_str())) { out.index=i; break; }
         if (!directory && out.index<0) {
-            if (!fs::is_regular_file(path)) throw std::runtime_error("文件不存在或无法访问");
             out.index=int(items.size());
             items.push_back({path,false});
         }

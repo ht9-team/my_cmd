@@ -45,7 +45,7 @@ void Chrome::layout(const Renderer& r,float width,size_t current,size_t total,bo
         float x=tabStart+count*tabWidth+3*s;
         button(x,NewTab,Icon::Plus,L"新建标签页");
         if (count<total) button(x+unit,SwitchPane,Icon::Tabs,L"查找标签和窗格    Ctrl+Alt+F");
-        else button(x+unit,ShowMenu,Icon::Down,L"配置和连接");
+        else button(x+unit,LaunchMenu,Icon::Down,L"新建终端与连接");
     }
 }
 void Chrome::draw(Renderer& r,const Settings& colors,bool matchCase,std::wstring_view counter) const {
@@ -71,6 +71,10 @@ void Chrome::draw(Renderer& r,const Settings& colors,bool matchCase,std::wstring
         } else r.icon(b.icon,b.area,ink);
     }
 }
+Rect Chrome::tabClose(const Renderer& r,size_t slot) const {
+    float s=r.scale;
+    return {tabStart+(slot+1)*tabWidth-32*s,(r.bar-24*s)/2,24*s,24*s};
+}
 void Chrome::tab(Renderer& r,const Settings& colors,size_t slot,std::wstring_view title,
                  bool active,bool remote,bool unread,bool pinned) const {
     float s=r.scale,x=tabStart+slot*tabWidth;
@@ -80,7 +84,7 @@ void Chrome::tab(Renderer& r,const Settings& colors,size_t slot,std::wstring_vie
     if (active) r.rounded({x+12*s,r.bar-4*s,area.w-24*s,2*s},s,colors.accent);
     r.icon(remote?Icon::Link:Icon::Terminal,{x+4*s,0,29*s,r.bar},active?colors.accent:colors.surface(65));
     r.text(title,{x+35*s,0,tabWidth-68*s,r.bar},active?colors.foreground:colors.surface(80));
-    Rect close{x+tabWidth-32*s,(r.bar-24*s)/2,24*s,24*s};
+    Rect close=tabClose(r,slot);
     if (!pinned && close.contains(pointerX,pointerY)) r.rounded(close,5*s,colors.surface(35),0.65f);
     if (pinned) {
         r.icon(Icon::Pin,close,active?colors.accent:colors.surface(78));

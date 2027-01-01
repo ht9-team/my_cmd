@@ -1,6 +1,7 @@
 #pragma once
 #include "renderer.hpp"
 #include "preview.hpp"
+#include "navigation.hpp"
 #include <wincodec.h>
 #include <optional>
 
@@ -9,6 +10,13 @@ class Browser {
     template<class T> using Ptr=Microsoft::WRL::ComPtr<T>;
     PreviewLoader loader;
     HWND owner=nullptr;
+    const Theme* theme=nullptr;
+    FolderTrail trail;
+    Travel pending=Travel::open;
+    bool interrupted=false;
+    Visit visit() const { return {folder,selected,requestedPage,source}; }
+    void navigate(Travel move);
+    void location();
     bool loading=false,listing=false;
     uintmax_t requestedPage=0,pageCount=1;
     std::map<size_t,Picture> illustrations;
@@ -32,7 +40,9 @@ class Browser {
     float scale=1,measured=0,extent=0;
     std::wstring info,error,hint;
     Rect area,list,body,up,choose,launch,close,mode,minus,plus;
-    Rect fileSearch,textSearch;
+    Rect fileSearch,textSearch,back,forward,address;
+    const Rect* hovered=nullptr;
+    const Rect* control(float x,float y) const;
     std::wstring query;
     std::vector<TextHit> matches;
     size_t currentHit=0,revision=0;
@@ -41,7 +51,7 @@ class Browser {
     void jump(size_t which);
     void highlight(Renderer& r,const Settings& settings,IDWriteTextLayout* layout,float x,float y);
     float imageScale() const;
-    void select(int i);
+    void select(int i,const Visit* restore=nullptr);
     void resetPreview();
     void requestFile(uintmax_t page,bool asSource);
     void measure(Renderer& r,float available,float until);
@@ -57,13 +67,15 @@ public:
     enum class Result { unchanged,stay,exit,terminal,pick };
     bool open=false;
     const Path& directory() const { return folder; }
-    void attach(HWND hwnd) { owner=hwnd; }
+    void attach(HWND hwnd,const Theme& colors) { owner=hwnd; theme=&colors; }
     void browse(const Path& path,const Path& focus={},bool refresh=false);
     void receive();
     std::wstring title() const;
     void pick(HWND window,const Path& start);
     void draw(Renderer& r,Rect client,const Settings& t);
-    Result key(HWND window,unsigned vk,bool ctrl,bool shift);
+    Result key(HWND window,unsigned vk,bool ctrl,bool shift,bool alt=false);
+    bool clickable(float x,float y) const;
+    void leave() { hovered=nullptr; hover=-1; }
     Result mouse(HWND window,UINT msg,float x,float y);
     void wheel(float x,float y,int steps,bool ctrl);
     void release() { dragging=false; }

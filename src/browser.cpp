@@ -1,11 +1,12 @@
 #include "browser.hpp"
 #include "clipboard.hpp"
-#include "preferences.hpp"
+#include "picker.hpp"
 #include <commdlg.h>
 #include <algorithm>
 #include <cmath>
 #include <cwctype>
 #include <stdexcept>
+#include <utility>
 
 namespace fs=std::filesystem;
 namespace {
@@ -38,9 +39,50 @@ void Browser::pick(HWND window,const Path& start) {
 void Browser::browse(const Path& requested,const Path& focus,bool refresh) {
     ++revision;
     loader.submit(owner,{PreviewRequest::list,requested,focus,0,false,refresh});
+    interrupted=interrupted || (loading && !listing);
+    pending=refresh?Travel::refresh:Travel::open;
     open=listing=loading=true;
     hint.clear();
 }
+void Browser::navigate(Travel move) {
+    if (listing) return;
+    if (auto target=trail.target(move)) {
+        browse(target->folder,target->selected);
+        pending=move;
+    } else hint=move==Travel::back?L"已经是最早的目录":L"已经是最新的目录";
+}
+void Browser::location() try {
+    if (listing) return;
+    auto stamp=revision;
+    auto current=folder;
+    std::vector<Path> destinations;
+    auto id=showPicker(owner,*theme,L"转到路径",L"输入文件或文件夹路径，或选择上级目录",
+        [&](std::wstring_view value,bool) {
+            destinations.clear();
+            PickerRows result;
+            if (value.size()>1 && value.front()==L'"' && value.back()==L'"') {
+                value.remove_prefix(1);
+                value.remove_suffix(1);
+            }
+            if (!value.empty()) {
+                Path path(value);
+                if (!path.has_root_name() || path.is_absolute()) {
+                    auto destination=(current/path).lexically_normal();
+                    destinations.push_back(destination);
+                    result.push_back({1,destination.wstring(),L"打开",{}});
+                }
+            }
+            if (value.empty() || value==current.native()) {
+                for (auto at=current;at.has_parent_path() && at!=at.parent_path() && destinations.size()<32;) {
+                    at=at.parent_path();
+                    destinations.push_back(at);
+                    result.push_back({unsigned(destinations.size()),at.wstring(),L"上级",{}});
+                }
+            }
+            return result;
+        },current.native(),nullptr,L"打开",32767);
+    if (open && revision==stamp && id && id<=destinations.size()) browse(destinations[id-1]);
+} catch (const std::exception& e) { hint=wide(e.what()); }
 void Browser::parent() {
     if (!folder.empty() && folder!=folder.root_path()) browse(folder.parent_path(),folder);
 }
@@ -48,7 +90,9 @@ void Browser::dismiss() {
     loader.cancel();
     requestedPage=0;
     pageCount=1;
-    open=listing=loading=false;
+    open=listing=loading=interrupted=false;
+    trail={};
+    hovered=nullptr;
     items.clear();
     selected.clear();
     folder.clear();
@@ -59,6 +103,7 @@ void Browser::dismiss() {
 std::wstring Browser::title() const {
     if (loading) return L"正在加载…";
     auto name=(selected.empty()?folder:selected).filename().wstring();
+    if (name.empty()) name=folder.wstring();
     if (pageCount>1) name+=L" ["+std::to_wstring(requestedPage+1)+L"/"+std::to_wstring(pageCount)+L"]";
     if (source) name+=L" · 源码";
     if (!matches.empty()) name+=L" · 匹配 "+std::to_wstring(currentHit+1)+L"/"+std::to_wstring(matches.size());
@@ -70,16 +115,23 @@ void Browser::receive() {
     if (!open || !out) return;
     loading=listing=false;
     if (out->listing) {
-        if (!out->error.empty()) {
-            hint=std::move(out->error);
+        bool resume=std::exchange(interrupted,false);
+        auto move=std::exchange(pending,Travel::open);
+        auto target=trail.target(move);
+        if (!out->error.empty() || (target && target->folder!=out->folder)) {
+            if (resume) requestFile(requestedPage,source);
+            hint=L"访问失败，请检查路径或权限";
             if (folder.empty()) error=hint;
             return;
         }
+        auto previous=visit();
+        auto restore=target?*target:move==Travel::refresh?previous:Visit{};
+        trail.commit(previous,out->folder,move);
         folder=std::move(out->folder);
         items=std::move(out->items);
         first=0;
         hover=-1;
-        select(out->index);
+        select(out->index,&restore);
         return;
     }
     document=std::move(out->document);
@@ -96,7 +148,7 @@ void Browser::reveal() {
     if (index>=0) first=std::clamp(first,std::max(0,index-visible+1),index);
     first=std::clamp(first,0,std::max(0,int(items.size())-visible));
 }
-void Browser::select(int i) {
+void Browser::select(int i,const Visit* restore) {
     index=i;
     reveal();
     selected=i<0?Path{}:items[i].path;
@@ -106,7 +158,8 @@ void Browser::select(int i) {
         loader.cancel();
         resetPreview();
         listing=loading=false;
-    } else requestFile(0,false);
+    } else if (restore && restore->selected==selected) requestFile(restore->page,restore->source);
+    else requestFile(0,false);
 }
 void Browser::step(int by) {
     if (!items.empty()) select(std::clamp(index+by,0,int(items.size())-1));
@@ -164,15 +217,14 @@ void Browser::locate(bool files) try {
     // file or folder was replaced while the dialog was open.
     auto stamp=revision;
     if (files) {
-        auto id=showPicker(owner,L"My Cmd · 定位文件",L"按名称筛选当前目录，显示前 200 项",
+        auto id=showPicker(owner,*theme,L"定位文件",L"按名称筛选当前目录，显示前 200 项",
             [&](std::wstring_view keyword,bool) {
                 PickerRows choices;
                 for (size_t i=0;i<items.size() && choices.size()<200;++i) {
                     auto name=items[i].path.filename().wstring();
-                    if (!keyword.empty() && FindStringOrdinal(FIND_FROMSTART,name.data(),int(name.size()),
-                        keyword.data(),int(keyword.size()),TRUE)<0) continue;
-                    if (items[i].directory) name+=L"   [文件夹]";
-                    choices.emplace_back(unsigned(i+1),std::move(name));
+                    if (!matchesTerms(name,keyword)) continue;
+                    auto group=items[i].directory?L"目录":isPicture(items[i].path)?L"图片":L"文件";
+                    choices.push_back({unsigned(i+1),std::move(name),group,{}});
                 }
                 return choices;
             });
@@ -185,7 +237,7 @@ void Browser::locate(bool files) try {
     std::wstring keyword;
     std::vector<TextHit> found;
     bool matchCase=sensitive;
-    auto id=showPicker(owner,L"My Cmd · 查找本页文字",L"前 200 项 · F3 继续",
+    auto id=showPicker(owner,*theme,L"查找本页文字",L"显示前 200 处，F3 继续查找",
         [&](std::wstring_view input,bool exact) {
             keyword=input;
             found=document.findText(input,exact);
@@ -202,8 +254,8 @@ void Browser::locate(bool files) try {
                 for (auto& ch:snippet) if (ch<L' ') ch=L' ';
                 if (start) snippet.insert(0,L"…");
                 std::wstring label=block.kind==Block::text?L"行 ":L"段 ";
-                label+=std::to_wstring(hit.block+1)+L"    "+snippet;
-                choices.emplace_back(unsigned(i+1),std::move(label));
+                label+=std::to_wstring(hit.block+1);
+                choices.push_back({unsigned(i+1),std::move(snippet),std::move(label),{}});
             }
             return choices;
         },query,&matchCase);
@@ -231,7 +283,7 @@ void Browser::copy(HWND window,bool path) try {
         hint=pageCount>1?L"已复制本页原文":L"已复制原文";
     }
 } catch (const std::exception& e) { hint=wide(e.what()); }
-Browser::Result Browser::key(HWND window,unsigned vk,bool ctrl,bool shift) {
+Browser::Result Browser::key(HWND window,unsigned vk,bool ctrl,bool shift,bool alt) {
     if (vk==VK_ESCAPE && !matches.empty()) {
         matches.clear();
         seekHit=false;
@@ -241,6 +293,12 @@ Browser::Result Browser::key(HWND window,unsigned vk,bool ctrl,bool shift) {
     if (vk==VK_ESCAPE) return Result::exit;
     if (ctrl && vk=='O') return Result::pick;
     if (listing) return Result::unchanged;
+    if (alt && !ctrl && (vk==VK_LEFT || vk==VK_RIGHT || vk==VK_UP)) {
+        if (vk==VK_UP) parent();
+        else navigate(vk==VK_LEFT?Travel::back:Travel::forward);
+        return Result::stay;
+    }
+    if (ctrl && vk=='L') { location(); return Result::stay; }
     if (ctrl && (vk=='P' || vk=='F')) { locate(vk=='P'); return Result::stay; }
     if (vk==VK_F3) {
         if (matches.empty()) locate(false);
@@ -279,10 +337,28 @@ Browser::Result Browser::key(HWND window,unsigned vk,bool ctrl,bool shift) {
     }
     return Result::stay;
 }
+const Rect* Browser::control(float x,float y) const {
+    if (close.contains(x,y)) return &close;
+    if (choose.contains(x,y)) return &choose;
+    if (listing) return nullptr;
+    if (back.contains(x,y) && trail.target(Travel::back)) return &back;
+    if (forward.contains(x,y) && trail.target(Travel::forward)) return &forward;
+    if (up.contains(x,y) && !folder.empty() && folder!=folder.root_path()) return &up;
+    if (launch.contains(x,y) && !folder.empty()) return &launch;
+    for (auto rect:{&address,&fileSearch,&textSearch,&mode,&minus,&plus})
+        if (rect->contains(x,y)) return rect;
+    return nullptr;
+}
+bool Browser::clickable(float x,float y) const {
+    return control(x,y) || (!listing && list.contains(x,y) &&
+        first+int((y-list.y)/(32*scale))<int(items.size()));
+}
 Browser::Result Browser::mouse(HWND window,UINT msg,float x,float y) {
     auto hit=list.contains(x,y)?first+int((y-list.y)/(32*scale)):-1;
     int next=hit>=int(items.size())?-1:hit;
-    if (msg==WM_MOUSEMOVE && !dragging && hover==next) return Result::unchanged;
+    auto button=control(x,y);
+    if (msg==WM_MOUSEMOVE && !dragging && hover==next && hovered==button) return Result::unchanged;
+    hovered=button;
     hover=next;
     if (msg==WM_LBUTTONUP && dragging) { dragging=false; ReleaseCapture(); }
     if (msg==WM_MOUSEMOVE && dragging) { panX+=x-prevX; panY+=y-prevY; prevX=x; prevY=y; }
@@ -291,7 +367,10 @@ Browser::Result Browser::mouse(HWND window,UINT msg,float x,float y) {
     if (choose.contains(x,y)) return Result::pick;
     if (listing) return Result::unchanged;
     if (!folder.empty() && launch.contains(x,y)) return Result::terminal;
-    if (fileSearch.contains(x,y)) locate(true);
+    if (button==&back) navigate(Travel::back);
+    else if (button==&forward) navigate(Travel::forward);
+    else if (button==&address) location();
+    else if (fileSearch.contains(x,y)) locate(true);
     else if (textSearch.contains(x,y)) locate(false);
     else if (up.contains(x,y)) parent();
     else if (hover>=0) {
@@ -533,27 +612,41 @@ void Browser::draw(Renderer& r,Rect client,const Settings& t) {
     r.fill({0,top,sidebar,h-top},t.surface(3));
     r.fill({0,top-s,w,s},line);
     r.fill({sidebar,top,s,h-top},line);
-    up={10*s,9*s,32*s,32*s};
+    back={8*s,9*s,32*s,32*s};
+    forward={42*s,9*s,32*s,32*s};
+    up={76*s,9*s,32*s,32*s};
     close={w-40*s,9*s,32*s,32*s};
-    launch=w>485*s?Rect{w-180*s,9*s,130*s,32*s}:Rect{};
+    launch=w>=565*s?Rect{w-180*s,9*s,130*s,32*s}:Rect{};
     choose={w-(launch.w?270:128)*s,9*s,80*s,32*s};
-    r.rounded(up,6*s,t.surface(11));
-    r.icon(Icon::Up,up,ink);
-    r.icon(Icon::Folder,{48*s,9*s,32*s,32*s},accent);
-    auto path=folder.wstring();
-    if (narrow && !folder.filename().empty()) path=folder.filename().wstring();
-    r.text(path,{84*s,0,choose.x-94*s,top},ink);
-    r.rounded(choose,6*s,t.surface(12));
+    address={115*s,9*s,std::max(0.f,choose.x-125*s),32*s};
+    auto nav=[&](const Rect& rect,Icon icon,bool enabled) {
+        if (enabled && hovered==&rect) r.rounded(rect,6*s,t.surface(14));
+        r.icon(icon,rect,enabled?ink:t.surface(38));
+    };
+    nav(back,Icon::Back,!listing && trail.target(Travel::back));
+    nav(forward,Icon::Forward,!listing && trail.target(Travel::forward));
+    nav(up,Icon::Up,!listing && !folder.empty() && folder!=folder.root_path());
+    r.rounded(address,6*s,t.surface(hovered==&address?15:9));
+    auto path=folder.empty()?std::wstring(L"转到路径"):folder.wstring();
+    float inset=9*s;
+    if (address.w>155*s) {
+        r.icon(Icon::Folder,{address.x+2*s,9*s,32*s,32*s},accent);
+        inset=36*s;
+    } else if (!folder.filename().empty()) path=folder.filename().wstring();
+    r.draw(path,{address.x+inset,address.y,address.w-inset-8*s,address.h},ink,r.pathLabel.Get());
+    r.rounded(choose,6*s,t.surface(hovered==&choose?19:12));
     r.strong(L"打开文件",{choose.x+12*s,choose.y,68*s,choose.h},ink);
     if (launch.w) {
-        r.rounded(launch,6*s,accent);
-        r.icon(Icon::Terminal,{launch.x+5*s,launch.y,28*s,launch.h},t.background);
-        r.strong(L"在此打开终端",{launch.x+35*s,launch.y,93*s,launch.h},t.background);
+        bool enabled=!listing && !folder.empty();
+        r.rounded(launch,6*s,enabled?accent:t.surface(12));
+        if (hovered==&launch) r.rounded(launch,6*s,ink,0.18f);
+        r.icon(Icon::Terminal,{launch.x+5*s,launch.y,28*s,launch.h},enabled?t.background:muted);
+        r.strong(L"在此打开终端",{launch.x+35*s,launch.y,93*s,launch.h},enabled?t.background:muted);
     }
-    r.icon(Icon::Close,close,muted);
+    nav(close,Icon::Close,true);
     r.strong(L"文件",{16*s,top,48*s,bar},ink);
     fileSearch={sidebar-37*s,top+6*s,30*s,30*s};
-    r.icon(Icon::Search,fileSearch,muted);
+    nav(fileSearch,Icon::Search,!listing);
     r.code(std::to_wstring(items.size())+(items.size()==20000?L"+":L""),{57*s,top,sidebar-96*s,bar},muted);
     r.target->PushAxisAlignedClip(list.bounds(),D2D1_ANTIALIAS_MODE_ALIASED);
     for (int i=first;i<std::min(first+visible+1,int(items.size()));++i) {
@@ -582,7 +675,7 @@ void Browser::draw(Renderer& r,Rect client,const Settings& t) {
     textSearch={};
     if (!loading && !document.blocks.empty()) {
         textSearch={w-(controls?163:41)*s,top+6*s,30*s,30*s};
-        r.icon(Icon::Search,textSearch,muted);
+        nav(textSearch,Icon::Search,true);
     }
     float available=body.w-(controls?180:30)*s-(textSearch.w?30*s:0);
     r.text(name,{body.x+18*s,top,available,bar},ink);
@@ -605,20 +698,25 @@ void Browser::draw(Renderer& r,Rect client,const Settings& t) {
             minus={w-148*s,top+7*s,31*s,28*s};
             plus={w-42*s,top+7*s,31*s,28*s};
             mode={w-112*s,top+7*s,65*s,28*s};
-            for (auto rect:{minus,mode,plus}) r.rounded(rect,5*s,t.surface(9));
+            for (auto rect:{&minus,&mode,&plus}) r.rounded(*rect,5*s,t.surface(hovered==rect?17:9));
             r.strong(L"−",{minus.x+10*s,minus.y,20*s,minus.h},ink);
             r.icon(Icon::Plus,plus,ink);
             r.code(std::to_wstring(percent)+L"%",{mode.x+13*s,mode.y,mode.w-14*s,mode.h},ink);
         } else {
             mode={w-125*s,top+7*s,112*s,28*s};
-            r.rounded(mode,5*s,t.surface(9));
+            r.rounded(mode,5*s,t.surface(hovered==&mode?17:9));
             r.text(source?L"查看预览    F4":L"查看源码    F4",{mode.x+14*s,mode.y,97*s,mode.h},ink);
         }
     }
     r.fill({0,h-foot,w,foot},t.surface(5));
     r.fill({0,h-foot,w,s},line);
-    r.text(loading?L"正在加载…":hint.empty()?(info.empty()?L"↑ ↓ 选择文件    Enter 打开目录":info):hint,
-           {16*s,h-foot,(narrow?w-24*s:w-376*s),foot},muted);
+    const wchar_t* help=hovered==&back?L"后退    Alt+←":hovered==&forward?L"前进    Alt+→":
+        hovered==&up?L"上级目录    Alt+↑":hovered==&address?L"转到路径    Ctrl+L":
+        hovered==&fileSearch?L"定位文件    Ctrl+P":hovered==&textSearch?L"查找本页文字    Ctrl+F":
+        hovered==&close?L"返回终端    Esc":hovered==&choose?L"打开文件    Ctrl+O":
+        hovered==&launch?L"在此打开终端    Ctrl+Enter":nullptr;
+    auto status=loading?L"正在加载…":!hint.empty()?hint:help?help:info.empty()?L"↑ ↓ 选择文件    Enter 打开目录":info;
+    r.text(status,{16*s,h-foot,(narrow?w-24*s:w-376*s),foot},muted);
     if (!narrow) {
         auto keys=pageCount>1?L"Ctrl+F 查找本页    F7 / F8 翻页    Ctrl+C 复制本页":
                   image?L"滚轮缩放    1 原始尺寸    0 适应窗口    Ctrl+C 复制":

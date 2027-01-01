@@ -50,6 +50,10 @@ void Renderer::configure(const Settings& settings, UINT dpi) {
     DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER,0,0};
     if (SUCCEEDED(fonts->CreateEllipsisTrimmingSign(label.Get(),ellipsis.GetAddressOf())))
         label->SetTrimming(&trim,ellipsis.Get());
+    pathLabel=format(L"Segoe UI",13*scale,false);
+    trim.delimiter=L'\\';
+    trim.delimiterCount=1;
+    if (ellipsis) pathLabel->SetTrimming(&trim,ellipsis.Get());
     auto measure=[&](const wchar_t* sample) {
         Ptr<IDWriteTextLayout> layout;
         check(fonts->CreateTextLayout(sample,1,regular.Get(),200,200,layout.GetAddressOf()));
@@ -132,6 +136,8 @@ void Renderer::icon(Icon glyph,Rect rect,uint32_t color) {
     case Icon::Terminal: stroke(-6,-5,-1,0); stroke(-1,0,-6,5); stroke(0,5,7,5); break;
     case Icon::Link: box(-7,-6,14,10); stroke(0,4,0,7); stroke(-4,7,4,7); break;
     case Icon::Plus: stroke(0,-6,0,6); stroke(-6,0,6,0); break;
+    case Icon::Back: stroke(6,0,-6,0); stroke(-6,0,-1,-5); stroke(-6,0,-1,5); break;
+    case Icon::Forward: stroke(-6,0,6,0); stroke(6,0,1,-5); stroke(6,0,1,5); break;
     case Icon::Down: stroke(-4,-2,0,2); stroke(0,2,4,-2); break;
     case Icon::Up: stroke(-4,2,0,-2); stroke(0,-2,4,2); break;
     case Icon::Close: stroke(-4,-4,4,4); stroke(-4,4,4,-4); break;

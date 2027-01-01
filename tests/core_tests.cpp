@@ -1,4 +1,7 @@
 #include "screen.hpp"
+#include "menus.hpp"
+#include "navigation.hpp"
+#include <set>
 #include "renderer.hpp"
 #include "thumbnail.hpp"
 #include <cmath>
@@ -16,6 +19,76 @@
 #include <utility>
 #define CHECK(expr) do { if (!(expr)) throw std::runtime_error("line " + std::to_string(__LINE__) + ": " #expr); } while (false)
 
+static void commandCatalog() {
+    Settings settings;
+    std::swap(settings.keys.letters[0],settings.keys.letters[1]);
+    auto list=commands(settings,{});
+    std::set<unsigned> ids;
+    int fixed=0;
+    for (const auto& c:list) {
+        CHECK(ids.insert(c.id).second && !c.title.empty() && !c.group.empty());
+        if (c.keys.starts_with(L"Ctrl+Alt+")) {
+            CHECK(fixedShortcut(c.keys.back())==c.id);
+            ++fixed;
+        }
+        if (c.id==NewTab) CHECK(c.keys==L"Ctrl+Shift+J");
+        if (c.id==ZoomPane || c.id==RecentTabs || c.id==ReopenTab) CHECK(!c.enabled);
+        if (c.id==PickPreview) CHECK(c.keys.empty());
+    }
+    for (auto& b:bindings) CHECK(ids.contains(b.action));
+    CHECK(fixed==17 && !fixedShortcut('B') && fixedShortcut('H')==RecentTabs);
+    CommandState state;
+    state.pinned=state.zoomed=state.split=state.remote=state.closed=true;
+    for (const auto& c:commands(settings,state)) {
+        if (c.id==CopyDirectory || c.id==TabHere || c.id==PasteImage) CHECK(!c.enabled);
+        if (c.id==ZoomPane) CHECK(c.enabled && c.title==L"还原分屏");
+        if (c.id==PinTab) CHECK(c.title==L"取消固定标签");
+        if (c.id==RecentTabs || c.id==ReopenTab) CHECK(c.enabled);
+    }
+    CHECK(matchesTerms(L"新建标签页 new_tab Ctrl+Shift+J",L"  SHIFT+j　新建  "));
+    CHECK(matchesTerms(L"目录 🧰 Windows",L"🧰 目录 win"));
+    CHECK(matchesTerms(L"",L" "));
+    CHECK(!matchesTerms(L"窗口",L"窗口 zzz"));
+    auto launch=createMenu(Popup::launch,settings,state);
+    CHECK(GetMenuItemID(launch,0)==NewTab && GetMenuState(launch,Cmd,MF_BYCOMMAND)==MF_ENABLED);
+    CHECK(GetMenuState(launch,Preferences,MF_BYCOMMAND)==UINT(-1));
+    wchar_t label[128]{};
+    CHECK(GetMenuStringW(launch,NewTab,label,128,MF_BYCOMMAND)>0);
+    CHECK(std::wstring_view(label).ends_with(L"Ctrl+Shift+J"));
+    DestroyMenu(launch);
+    auto popup=createMenu(Popup::main,settings,state);
+    CHECK(GetMenuItemCount(popup)<20);
+    CHECK(GetSubMenu(popup,3) && GetSubMenu(popup,4) && GetSubMenu(popup,5));
+    CHECK((GetMenuState(GetSubMenu(popup,4),CopyDirectory,MF_BYCOMMAND)&MF_GRAYED)!=0);
+    CHECK(GetMenuState(GetSubMenu(popup,4),RecentTabs,MF_BYCOMMAND)==MF_ENABLED);
+    DestroyMenu(popup);
+    std::cout<<"Shared command labels, native submenus, remapped keys, visibility and Unicode terms OK\n";
+}
+static void navigation() {
+    FolderTrail trail;
+    auto place=[](int n) {
+        auto path=std::filesystem::path(L"C:\\logs")/std::to_wstring(n);
+        return Visit{path,path/L"中文.md",uintmax_t(n),n%2==0};
+    };
+    for (int i=0;i<40;++i) trail.commit(place(i),place(i+1).folder,Travel::open);
+    CHECK(!trail.target(Travel::forward));
+    auto back=trail.target(Travel::back);
+    CHECK(back && back->selected==place(39).selected && back->page==39);
+    trail.commit(place(40),place(40).folder,Travel::refresh);
+    trail.commit(place(40),place(40).folder,Travel::open);
+    CHECK(trail.target(Travel::back)->page==39);
+    for (int i=40;i>8;--i) {
+        CHECK(trail.target(Travel::back) && trail.target(Travel::back)->page==uintmax_t(i-1));
+        trail.commit(place(i),place(i-1).folder,Travel::back);
+    }
+    CHECK(!trail.target(Travel::back));
+    CHECK(trail.target(Travel::forward)->page==9);
+    trail.commit(place(8),place(9).folder,Travel::forward);
+    CHECK(trail.target(Travel::forward)->source);
+    trail.commit(place(9),place(55).folder,Travel::open);
+    CHECK(!trail.target(Travel::forward) && trail.target(Travel::back)->page==9);
+    std::cout<<"Bounded folder trail, refresh, page state and forward branching OK\n";
+}
 static void parser() {
     Screen s(12,4,10);
     std::string input="A中文e\xcc\x81😀\x1b]2;测试\x1b\\";
@@ -553,6 +626,8 @@ int wmain(int argc,wchar_t** argv) {
         try { (void)loadSettings(path); } catch(const std::exception&) { rejected=true; }
         std::filesystem::remove(path);
         CHECK(rejected);
+        commandCatalog();
+        navigation();
         connections(path);
         colorSchemes(path);
         preferences(path);

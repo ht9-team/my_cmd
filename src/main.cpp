@@ -9,7 +9,9 @@
 #include <shellapi.h>
 #include <commdlg.h>
 #include <algorithm>
-#include <deque>
+#include "panes.hpp"
+#include "picker.hpp"
+#include "menus.hpp"
 #include <objbase.h>
 #include "keys.hpp"
 #include "renderer.hpp"
@@ -36,11 +38,6 @@ std::wstring systemExe(const wchar_t* name) {
 std::wstring defaultCmd() {
     return systemExe(L"cmd.exe")+LR"( /D /K start "" /B /WAIT "%MY_CMD_EXE%" --init-cmd)";
 }
-std::wstring nameOf(const std::wstring& command) {
-    bool quoted = command.front() == '"';
-    auto exe = command.substr(quoted,command.find(quoted?L'"':L' ',quoted)-quoted);
-    return std::filesystem::path(exe).stem().wstring();
-}
 constexpr UINT SaveWindowMessage=WM_APP+2;
 std::wstring powerShell(bool modern,std::wstring exe={},bool noProfile=false) {
     // FileSystem provider locations in PowerShell do not normally update the Win32 working directory.
@@ -48,14 +45,6 @@ std::wstring powerShell(bool modern,std::wstring exe={},bool noProfile=false) {
     if (noProfile) exe+=L" -NoProfile";
     return exe+LR"ps( -NoLogo -NoExit -Command "$global:MyCmdPrompt = $function:prompt; function global:prompt { if ($PWD.Provider.Name -eq 'FileSystem') { [Environment]::CurrentDirectory = $PWD.ProviderPath }; & $global:MyCmdPrompt }")ps";
 }
-ShellKind shellKind(const std::wstring& name) {
-    if (!_wcsicmp(name.c_str(),L"cmd")) return ShellKind::cmd;
-    if (!_wcsicmp(name.c_str(),L"powershell")) return ShellKind::powershell;
-    if (!_wcsicmp(name.c_str(),L"pwsh")) return ShellKind::pwsh;
-    if (!_wcsicmp(name.c_str(),L"wsl")) return ShellKind::wsl;
-    return ShellKind::fallback;
-}
-
 std::wstring interactiveShell(const std::wstring& command) {
     int count=0;
     auto args=CommandLineToArgvW(command.c_str(),&count);
@@ -75,113 +64,6 @@ std::wstring interactiveShell(const std::wstring& command) {
     return powerShell(kind==ShellKind::pwsh,path.has_parent_path()?L"\""+path.wstring()+L"\"":L"",clean);
 }
 
-struct Pane {
-    UINT_PTR id;
-    Rect box;
-    std::wstring label;
-    Screen screen;
-    std::unique_ptr<Session> session;
-    std::optional<Selection> selection;
-    bool remote=false;
-    ShellKind kind;
-    std::filesystem::path directory,pendingDirectory;
-    const std::filesystem::path& cwd() {
-        if (!remote && session && kind!=ShellKind::fallback && kind!=ShellKind::wsl) {
-            auto live=session->workingDirectory();
-            if (!live.empty() && std::filesystem::path(live).is_absolute()) directory=live;
-        }
-        return directory;
-    }
-
-    Pane(HWND hwnd,UINT_PTR key,const std::wstring& command,int width,int height,int limit,const std::filesystem::path& start)
-        : id(key), label(nameOf(command)), screen(width,height,limit),
-          session(std::make_unique<Session>(hwnd,id,command,width,height,start.wstring())),
-          kind(shellKind(label)),directory(start) {}
-    const std::wstring& title() const { return screen.title.empty() ? label : screen.title; }
-    std::wstring_view tabTitle() const {
-        if (remote || screen.title.empty()) return label;
-        std::wstring_view value=screen.title;
-        for (std::wstring_view prefix:{L"Administrator: ",L"管理员: ",L"管理员： "})
-            if (value.starts_with(prefix)) { value.remove_prefix(prefix.size()); break; }
-        if (value.size()>3 && value[1]==L':' && value.ends_with(L".exe")) return label;
-        return value;
-    }
-    void send(std::string bytes) {
-        if (!session) return;
-        screen.scrollView(-screen.offset());
-        selection.reset();
-        session->send(std::move(bytes));
-    }
-};
-struct Node {
-    std::unique_ptr<Pane> pane;
-    std::unique_ptr<Node> first, second;
-    bool stacked = false;
-    float ratio=0.5f;
-    Rect bounds,divider;
-    Pane* findPane(UINT_PTR key) const {
-        if (pane) return pane->id==key?pane.get():nullptr;
-        if (auto match=first->findPane(key)) return match;
-        return second->findPane(key);
-    }
-    Node* barAt(float x,float y) {
-        if (pane || !bounds.contains(x,y)) return nullptr;
-        if (divider.contains(x,y)) return this;
-        if (auto node=first->barAt(x,y)) return node;
-        return second->barAt(x,y);
-    }
-    Node* ancestor(Pane* child,bool vertical) {
-        if (pane) return nullptr;
-        std::vector<Pane*> list;
-        first->leaves(list);
-        auto& branch=std::find(list.begin(),list.end(),child)!=list.end()?first:second;
-        if (auto node=branch->ancestor(child,vertical)) return node;
-        return stacked==vertical?this:nullptr;
-    }
-    explicit Node(std::unique_ptr<Pane> p) : pane(std::move(p)) {}
-    Node(std::unique_ptr<Node> a,std::unique_ptr<Node> b,bool vertical)
-        : first(std::move(a)),second(std::move(b)),stacked(vertical) {}
-    void leaves(std::vector<Pane*>& list) const {
-        if (pane) list.push_back(pane.get());
-        else { first->leaves(list); second->leaves(list); }
-    }
-};
-using Tree = std::unique_ptr<Node>;
-Tree* locate(Tree& root,Pane* pane) {
-    if (root->pane) return root->pane.get()==pane ? &root : nullptr;
-    if (auto match = locate(root->first,pane)) return match;
-    return locate(root->second,pane);
-}
-bool removeLeaf(Tree& root,Pane* pane) {
-    if (root->pane) {
-        if (root->pane.get()!=pane) return false;
-        root.reset();
-        return true;
-    }
-    if (!removeLeaf(root->first,pane) && !removeLeaf(root->second,pane)) return false;
-    if (!root->first || !root->second) {
-        auto sibling = std::move(root->first ? root->first : root->second);
-        root = std::move(sibling);
-    }
-    return true;
-}
-struct Tab {
-    Tree root;
-    Pane* focus;
-    TabOptions options;
-    bool unread=false;
-    std::wstring_view title() const {
-        return options.name.empty()?focus->tabTitle():std::wstring_view(options.name);
-    }
-    Node* dividerAt(float x,float y) const {
-        return options.zoomed?nullptr:root->barAt(x,y);
-    }
-    std::vector<Pane*> panes() const {
-        std::vector<Pane*> out;
-        root->leaves(out);
-        return out;
-    }
-};
 constexpr wchar_t ClassName[] = L"MyCmdWindow";
 bool pressed(int key) { return (GetKeyState(key)&0x8000)!=0; }
 
@@ -223,7 +105,7 @@ class Window {
     Renderer renderer;
     HWND hwnd = nullptr;
     std::vector<Tab> tabs;
-    std::deque<SavedTab> closedTabs;
+    ClosedTabs closedTabs;
     size_t current=0;
     UINT_PTR counter=0;
     Rect client, content;
@@ -407,7 +289,7 @@ class Window {
         if (gallery.open) finishGallery(false);
         if (GetCapture()==hwnd) ReleaseCapture();
         SetFocus(hwnd);
-        browser.attach(hwnd);
+        browser.attach(hwnd,settings);
         if (prompt) browser.pick(hwnd,path);
         else browser.browse(path);
         caption();
@@ -457,7 +339,7 @@ class Window {
         previewTheme(gallery.index);
         try {
             saveTheme(appDirectory()/L"settings.toml",settings);
-            notice(std::wstring(L"Theme    ")+settings.name);
+            notice(std::wstring(L"配色方案    ")+settings.name);
         } catch (const std::exception&) {
             notice(L"仅本次生效，未能写入 settings.toml");
         }
@@ -592,28 +474,6 @@ class Window {
         tabs[index].unread=false;
         if (p) tabs[index].focus=p;
         layout();
-    }
-    void snapshotNode(const Node& node,Pane* selected,std::vector<SavedNode>& out) {
-        auto& entry=out.emplace_back();
-        if (node.pane) {
-            entry.focused=node.pane.get()==selected;
-            entry.shell=node.pane->remote?ShellKind::remote:node.pane->kind;
-            const auto& live=node.pane->cwd();
-            auto& pending=node.pane->pendingDirectory;
-            if (!pending.empty() && !_wcsicmp(live.c_str(),pending.c_str())) pending.clear();
-            entry.directory=pending.empty()?live:pending;
-        } else {
-            entry.split=node.stacked?2:1;
-            entry.ratio=node.ratio;
-            snapshotNode(*node.first,selected,out);
-            snapshotNode(*node.second,selected,out);
-        }
-    }
-    SavedTab snapshotTab(const Tab& tab) {
-        SavedTab result;
-        result.options=tab.options;
-        snapshotNode(*tab.root,tab.focus,result.nodes);
-        return result;
     }
     bool startTracking() try {
         if (workspace.enabled()) return true;
@@ -794,47 +654,8 @@ class Window {
         }
     }
     void switchPane() {
-        // Snapshot labels before entering the modal loop. A shell may exit
-        // while the picker is open, so never keep a live Pane* in the list.
-        struct Choice { UINT_PTR key; std::wstring label,search; };
-        std::vector<Choice> choices;
-        for (size_t i=0;i<tabs.size();++i) {
-            auto& tab=tabs[i];
-            auto panes=tab.panes();
-            for (size_t j=0;j<panes.size();++j) {
-                auto& pane=*panes[j];
-                std::wstring label=(&pane==&active())?L"●  ":L"    ";
-                label+=std::to_wstring(i+1);
-                if (panes.size()>1) label+=L"."+std::to_wstring(j+1);
-                if (tab.options.pinned) label+=L"  [固定]";
-                if (!tab.options.name.empty()) label+=L"  "+tab.options.name;
-                label+=L"  "+std::wstring(pane.tabTitle());
-                auto path=pane.remote?std::wstring{}:pane.cwd().wstring();
-                if (!path.empty()) {
-                    auto shortPath=path;
-                    if (shortPath.size()>42) {
-                        auto start=shortPath.size()-41;
-                        if (shortPath[start]>=0xdc00 && shortPath[start]<=0xdfff) ++start;
-                        shortPath=L"…"+shortPath.substr(start);
-                    }
-                    label+=L"    "+shortPath;
-                }
-                choices.push_back({pane.id,label,label+L" "+pane.label+L" "+path});
-            }
-        }
-        auto which=showPicker(hwnd,L"My Cmd · 标签和窗格",L"按标签名、标题或目录筛选，↑ ↓ 选择",
-            [&](std::wstring_view query,bool) {
-                PickerRows filtered;
-                for (size_t i=0;i<choices.size();++i) {
-                    const auto& choice=choices[i];
-                    if (query.empty() || FindStringOrdinal(FIND_FROMSTART,choice.search.data(),int(choice.search.size()),
-                                                            query.data(),int(query.size()),TRUE)>=0)
-                        filtered.emplace_back(unsigned(i+1),choice.label);
-                }
-                return filtered;
-            });
-        if (!IsWindow(hwnd) || !which || which>choices.size()) return;
-        auto paneId=choices[which-1].key;
+        auto paneId=choosePane(hwnd,settings,tabs,active());
+        if (!IsWindow(hwnd) || !paneId) return;
         for (size_t i=0;i<tabs.size();++i)
             if (auto pane=tabs[i].root->findPane(paneId)) return focus(i,pane);
         notice(L"该窗格已关闭");
@@ -846,9 +667,17 @@ class Window {
         tab.options.zoomed=!tab.options.zoomed;
         layout();
     }
-    void restoreTab(bool duplicate) {
-        if (!duplicate && closedTabs.empty()) return notice(L"没有可恢复的标签");
-        auto saved=duplicate?snapshotTab(tabs[current]):closedTabs.back();
+    void restoreTab(unsigned actionId) {
+        bool duplicate=actionId==DuplicateTab;
+        auto key=closedTabs.latest();
+        if (!duplicate && !key) return notice(L"没有可恢复的标签");
+        if (actionId==RecentTabs) {
+            key=closedTabs.choose(hwnd,settings);
+            if (!key || !IsWindow(hwnd) || tabs.empty()) return;
+        }
+        auto entry=closedTabs.find(key);
+        if (!duplicate && !entry) return notice(L"该记录已恢复或过期");
+        auto saved=duplicate?snapshotTab(tabs[current]):*entry;
         if (tabs.size()>=MaxTabs || paneCount()+(saved.nodes.size()+1)/2>MaxPanes)
             return notice(L"标签或分屏数量已达上限");
         if (duplicate) {
@@ -862,15 +691,12 @@ class Window {
         auto tree=rebuild(saved.nodes,pos,selected,fallback);
         auto index=saved.options.pinned?pinnedCount():tabs.size();
         tabs.insert(tabs.begin()+index,Tab{std::move(tree),selected,std::move(saved.options)});
-        if (!duplicate) closedTabs.pop_back();
+        if (!duplicate) closedTabs.forget(key);
         focus(index);
         notice(fallback?L"部分目录或程序已回退至本地终端":duplicate?L"已在新会话中复制标签布局":L"已重新打开标签");
     }
     void closeTab(size_t index) {
-        if (tabs.size()>1 && !endingSession) {
-            closedTabs.push_back(snapshotTab(tabs[index]));
-            if (closedTabs.size()>10) closedTabs.pop_front();
-        }
+        if (tabs.size()>1 && !endingSession) closedTabs.remember(tabs[index]);
         dragging=nullptr;
         movingTab.reset();
         tabs.erase(tabs.begin()+index);
@@ -962,20 +788,20 @@ class Window {
             float start=26*s;
             renderer.dot(15*s,bottom+renderer.status/2,3.5f*s,p.session?settings.accent:0xFA9177);
             if (elevated) {
-                renderer.text(L"Admin",{start,bottom,50*s,renderer.status},settings.light()?0x8B5000:0xF5C882);
+                renderer.text(L"管理员",{start,bottom,50*s,renderer.status},settings.light()?0x8B5000:0xF5C882);
                 start+=51*s;
             }
             std::wstring status=feedback.empty()?saveError:feedback;
             if (status.empty() && !p.pendingDirectory.empty()) status=L"待重试目录 · "+p.pendingDirectory.wstring();
             if (status.empty()) {
                 if (auto b=chrome.hit(chrome.pointerX,chrome.pointerY)) status=b->hint+settings.keys.label(b->action,L"    ");
-                else if (dragging) status=L"Resize pane";
-                else if (!p.session) status=L"Exited    Enter to close";
-                else if (p.screen.offset()) status=L"Scrollback    "+std::to_wstring(p.screen.offset())+L" / "+std::to_wstring(p.screen.historySize());
-                else if (p.selection) status=L"Selection"+settings.keys.label(Copy,L"    ");
+                else if (dragging) status=L"调整分屏比例";
+                else if (!p.session) status=L"会话已结束    Enter 关闭";
+                else if (p.screen.offset()) status=L"历史记录    "+std::to_wstring(p.screen.offset())+L" / "+std::to_wstring(p.screen.historySize());
+                else if (p.selection) status=L"已选择文字"+settings.keys.label(Copy,L"    ");
                 else if (zoomed) status=L"窗格已放大    Ctrl+Alt+Z 还原分屏";
                 else if (p.remote) status=p.label;
-                else status=L"Local    /    "+p.label;
+                else status=L"本地    /    "+p.label;
             }
             bool roomy=client.w>=490*s;
             float right=client.w-(roomy?218:105)*s;
@@ -997,7 +823,7 @@ class Window {
             ? p.screen.selection(p.selection->start,p.selection->end) : p.screen.cursorLine();
         if (text.empty()) return notice(L"没有可复制的文字");
         if (!clipboard::writeText(hwnd,text)) return notice(L"未能复制文字");
-        notice(L"Copied    "+std::to_wstring(text.size())+L" characters");
+        notice(L"已复制 "+std::to_wstring(text.size())+L" 个字符");
         // Retain automatic selections for a subsequent "copy as picture".
         if (mode!=CopyMode::automatic) p.selection.reset();
         redraw();
@@ -1058,7 +884,7 @@ class Window {
         if (tabs.empty() || active().id!=destination) return;
         active().selection.reset();
         active().send(pasteSequence(utf8(text),active().screen.bracketed));
-        notice(L"Pasted    "+std::to_wstring(text.size())+L" characters");
+        notice(L"已粘贴 "+std::to_wstring(text.size())+L" 个字符");
         redraw();
     } catch (const std::exception& ex) { notice(wide(ex.what())); }
     void action(unsigned id) {
@@ -1085,13 +911,14 @@ class Window {
                 active().screen.clearHistory();
                 active().selection.reset();
                 if (finding) runSearch();
-                notice(L"Scrollback cleared");
+                notice(L"滚动历史已清除");
                 break;
             case CopyHistory: transcript(false); break;
             case SaveHistory: transcript(true); break;
             case CommandPalette: {
-                auto chosen=showCommands(hwnd,settings.keys);
-                if (chosen && IsWindow(hwnd)) action(chosen);
+                auto paneId=active().id;
+                auto chosen=showCommands(hwnd,settings,commandState());
+                if (chosen && IsWindow(hwnd) && !tabs.empty() && active().id==paneId) action(chosen);
                 break;
             }
             case Preferences: {
@@ -1121,7 +948,7 @@ class Window {
                 initialSize=settings.size;
                 configure();
                 layout();
-                notice(L"Settings reloaded");
+                notice(L"设置已重新加载");
                 break;
             }
             case Browse: files(active().cwd()); break;
@@ -1130,8 +957,7 @@ class Window {
             case SaveAll: saveAll(); break;
             case SaveWorkspace: workspaceDialog(true); break;
             case OpenWorkspace: workspaceDialog(false); break;
-            case ReopenTab: restoreTab(false); break;
-            case DuplicateTab: restoreTab(true); break;
+            case RecentTabs: case ReopenTab: case DuplicateTab: restoreTab(id); break;
             case RenameTab: renameTab(); break;
             case PinTab: togglePinned(); break;
             case ZoomPane: toggleZoom(); break;
@@ -1202,98 +1028,16 @@ class Window {
             MessageBoxW(hwnd,wide(ex.what()).c_str(),L"My Cmd · 操作失败",MB_ICONERROR);
         }
     }
-    HMENU tabCommands() {
-        auto popup=CreatePopupMenu();
+    CommandState commandState() {
         auto& tab=tabs[current];
-        AppendMenuW(popup,MF_STRING,SwitchPane,L"查找标签和窗格…\tCtrl+Alt+F");
-        AppendMenuW(popup,MF_STRING,RenameTab,L"重命名标签…\tCtrl+Alt+N");
-        AppendMenuW(popup,MF_STRING,PinTab,tab.options.pinned?L"取消固定标签\tCtrl+Alt+P":L"固定到左侧\tCtrl+Alt+P");
-        AppendMenuW(popup,MF_STRING,DuplicateTab,L"复制标签布局\tCtrl+Alt+D");
-        AppendMenuW(popup,MF_STRING|(tab.root->pane?MF_GRAYED:0),ZoomPane,
-                    tab.options.zoomed?L"还原分屏\tCtrl+Alt+Z":L"放大当前窗格\tCtrl+Alt+Z");
-        AppendMenuW(popup,MF_SEPARATOR,0,nullptr);
-        auto local=MF_STRING|(active().remote?MF_GRAYED:0);
-        AppendMenuW(popup,local,TabHere,L"在当前目录新建标签");
-        AppendMenuW(popup,local,CopyDirectory,L"复制工作目录\tCtrl+Alt+Y");
-        AppendMenuW(popup,MF_SEPARATOR,0,nullptr);
-        AppendMenuW(popup,MF_STRING|(closedTabs.empty()?MF_GRAYED:0),ReopenTab,L"恢复关闭的标签\tCtrl+Alt+T");
-        AppendMenuW(popup,MF_STRING,CloseTab,L"关闭整个标签");
-        return popup;
+        auto& p=active();
+        return {tab.options.pinned,tab.options.zoomed,!tab.root->pane,p.remote,p.selection.has_value(),
+                fullscreen,!closedTabs.empty(),settings.ctrlOPreview && !p.remote && !p.screen.alternate(),
+                !p.pendingDirectory.empty()};
     }
-    void tabMenu(size_t index,int x,int y) {
-        if (finding) showSearch(false);
-        focus(index);
+    void menu(int x,int y,Popup kind=Popup::main) {
         auto paneId=active().id;
-        HMENU popup=tabCommands();
-        POINT pt{x,y};
-        ClientToScreen(hwnd,&pt);
-        auto id=TrackPopupMenu(popup,TPM_RETURNCMD|TPM_RIGHTBUTTON,pt.x,pt.y,0,hwnd,nullptr);
-        DestroyMenu(popup);
-        if (id && !tabs.empty() && active().id==paneId) action(id);
-    }
-    void menu(int x,int y) {
-        auto paneId=active().id;
-        auto popup=CreatePopupMenu();
-        auto add=[&](unsigned id,const wchar_t* name) {
-            auto label=std::wstring(name)+settings.keys.label(id);
-            AppendMenuW(popup,MF_STRING,id,label.c_str());
-        };
-        add(CommandPalette,L"命令面板…");
-        add(Preferences,L"图形设置…\tCtrl+,");
-        AppendMenuW(popup,MF_SEPARATOR,0,nullptr);
-        add(Cmd,L"命令提示符");
-        add(PowerShell,L"Windows PowerShell");
-        add(Pwsh,L"PowerShell 7 (pwsh)");
-        add(Wsl,L"WSL");
-        AppendMenuW(popup,MF_SEPARATOR,0,nullptr);
-        add(Ssh,L"SSH 连接…");
-        add(Sftp,L"SFTP 连接…");
-        for (size_t i=0;i<settings.profiles.size();++i)
-            add(ProfileBase+unsigned(i),settings.profiles[i].label().c_str());
-        AppendMenuW(popup,MF_SEPARATOR,0,nullptr);
-        add(NewTab,L"新建标签页");
-        AppendMenuW(popup,MF_POPUP,reinterpret_cast<UINT_PTR>(tabCommands()),L"标签与窗格");
-        add(Right,L"向右分屏");
-        add(Below,L"向下分屏");
-        add(NextPane,L"切换窗格");
-        add(ClosePane,L"关闭窗格");
-        AppendMenuW(popup,MF_SEPARATOR,0,nullptr);
-        add(Browse,L"浏览当前目录");
-        add(PickPreview,settings.ctrlOPreview && !active().remote && !active().screen.alternate()?L"打开文件预览…\tCtrl+O":L"打开文件预览…");
-        add(SearchBuffer,L"搜索历史…");
-        add(CopyHistory,L"复制全部输出\tCtrl+Alt+A");
-        add(SaveHistory,L"导出终端输出…\tCtrl+Alt+E");
-        add(ClearHistory,L"清除滚动历史");
-        add(SelectScreen,L"选择当前屏幕");
-        add(Copy,L"复制文字");
-        add(CopyLine,L"复制光标所在行");
-        add(Paste,L"粘贴文字或图片");
-        add(PasteLine,L"粘贴为单行\tCtrl+Alt+L");
-        add(CopyPicture,active().selection?L"复制选区为图片\tCtrl+Alt+C":L"复制窗格为图片\tCtrl+Alt+C");
-        add(PasteImage,L"粘贴图片路径\tCtrl+Alt+V");
-        AppendMenuW(popup,MF_SEPARATOR,0,nullptr);
-        add(ToggleFullscreen,fullscreen?L"退出全屏\tF11":L"全屏\tF11");
-        add(ShowThemes,L"配色方案…");
-        add(OpenSettings,L"编辑 settings.toml\tCtrl+Shift+,");
-        add(ReloadSettings,L"重新加载设置");
-        HMENU system=CreatePopupMenu();
-        AppendMenuW(system,MF_STRING,SaveWorkspace,L"另存全部窗口为工作区…\tCtrl+Alt+W");
-        AppendMenuW(system,MF_STRING,OpenWorkspace,L"在新窗口打开工作区…\tCtrl+Alt+O");
-        AppendMenuW(system,MF_STRING|(closedTabs.empty()?MF_GRAYED:MF_ENABLED),ReopenTab,L"恢复关闭的标签\tCtrl+Alt+T");
-        AppendMenuW(system,MF_SEPARATOR,0,nullptr);
-        AppendMenuW(system,MF_STRING,SaveAll,L"保存全部窗口\tCtrl+Alt+S");
-        AppendMenuW(system,MF_STRING,RestoreAll,L"恢复已关闭窗口\tCtrl+Alt+R");
-        if (!active().pendingDirectory.empty())
-            AppendMenuW(system,MF_STRING,RetryDirectory,L"在新标签重试原目录");
-        auto registered=integrationStatus();
-        AppendMenuW(system,MF_SEPARATOR,0,nullptr);
-        AppendMenuW(system,MF_STRING,RegisterShell,registered==Integration::partial?L"修复系统注册":L"注册右键菜单和运行命令");
-        AppendMenuW(system,MF_STRING|(registered!=Integration::absent?MF_ENABLED:MF_GRAYED),UnregisterShell,L"取消系统注册");
-        AppendMenuW(popup,MF_POPUP,reinterpret_cast<UINT_PTR>(system),L"会话与系统集成");
-        POINT pt{x,y};
-        ClientToScreen(hwnd,&pt);
-        auto id=TrackPopupMenu(popup,TPM_RETURNCMD|TPM_RIGHTBUTTON,pt.x,pt.y,0,hwnd,nullptr);
-        DestroyMenu(popup);
+        auto id=showMenu(hwnd,{x,y},kind,settings,commandState());
         if (id && !tabs.empty() && active().id==paneId) action(id);
     }
     void zoom(int delta) {
@@ -1315,7 +1059,7 @@ class Window {
                 else if (id==SearchBuffer) action(SearchBuffer);
                 return true;
             }
-            browserAction(browser.key(hwnd,vk,ctrl,shift));
+            browserAction(browser.key(hwnd,vk,ctrl,shift,alt));
             return true;
         }
         if (ctrl && !alt && !shift && vk=='O' && settings.ctrlOPreview &&
@@ -1327,22 +1071,7 @@ class Window {
             return true;
         }
         if (ctrl && alt && !shift && !pressed(VK_RMENU)) {
-            if (vk=='N') { action(RenameTab); return true; }
-            if (vk=='P') { action(PinTab); return true; }
-            if (vk=='D') { action(DuplicateTab); return true; }
-            if (vk=='F') { action(SwitchPane); return true; }
-            if (vk=='Z') { action(ZoomPane); return true; }
-            if (vk=='Y') { action(CopyDirectory); return true; }
-            if (vk=='A') { action(CopyHistory); return true; }
-            if (vk=='E') { action(SaveHistory); return true; }
-            if (vk=='C') { action(CopyPicture); return true; }
-            if (vk=='V') { action(PasteImage); return true; }
-            if (vk=='L') { action(PasteLine); return true; }
-            if (vk=='S') { action(SaveAll); return true; }
-            if (vk=='R') { action(RestoreAll); return true; }
-            if (vk=='W') { action(SaveWorkspace); return true; }
-            if (vk=='O') { action(OpenWorkspace); return true; }
-            if (vk=='T') { action(ReopenTab); return true; }
+            if (auto id=fixedShortcut(vk)) { action(id); return true; }
         }
         if (ctrl && !alt && !shift && vk=='V' && settings.ctrlVPaste &&
             !active().remote && !active().screen.alternate()) {
@@ -1401,6 +1130,10 @@ class Window {
     }
     void mouse(UINT msg,int x,int y,WPARAM flags) {
         if (browser.open) {
+            if (msg==WM_MOUSEMOVE && !chrome.tracking) {
+                TRACKMOUSEEVENT ev{sizeof(ev),TME_LEAVE,hwnd,0};
+                chrome.tracking=TrackMouseEvent(&ev)!=0;
+            }
             browserAction(browser.mouse(hwnd,msg,float(x),float(y)));
             return;
         }
@@ -1459,17 +1192,23 @@ class Window {
             if (y<renderer.bar) {
                 float tx=x-chrome.tabStart;
                 bool onTab=tx>=0 && tx<chrome.count*chrome.tabWidth;
-                if (right && onTab) return tabMenu(chrome.first+size_t(tx/chrome.tabWidth),x,y);
+                if (right && onTab) {
+                    auto index=chrome.first+size_t(tx/chrome.tabWidth);
+                    if (finding) showSearch(false);
+                    focus(index);
+                    return menu(x,y,Popup::tab);
+                }
                 if (right) return menu(x,y);
                 if (auto button=chrome.hit(float(x),float(y))) {
                     if (button->action==ShowMenu) return menu(x,int(renderer.bar));
+                    if (button->action==LaunchMenu) return menu(x,int(renderer.bar),Popup::launch);
                     return action(button->action);
                 }
                 if (onTab) {
                     size_t slot=size_t(tx/chrome.tabWidth);
                     bool pinned=tabs[chrome.first+slot].options.pinned;
                     if (pinned && msg==WM_MBUTTONDOWN) return notice(L"已固定标签，请从右键菜单关闭");
-                    if (!pinned && (msg==WM_MBUTTONDOWN || tx>(slot+1)*chrome.tabWidth-32*renderer.scale))
+                    if (!pinned && (msg==WM_MBUTTONDOWN || chrome.tabClose(renderer,slot).contains(float(x),float(y))))
                         closeTab(chrome.first+slot);
                     else {
                         focus(chrome.first+slot);
@@ -1606,6 +1345,7 @@ class Window {
             if (wp==3) { resizeWaiting=false; if (dragging) layout(); }
             return 0;
         case WM_MOUSELEAVE:
+            browser.leave();
             chrome.tracking=false;
             chrome.pointerX=chrome.pointerY=-1;
             redraw(); return 0;
@@ -1634,14 +1374,19 @@ class Window {
                 POINT pos{};
                 GetCursorPos(&pos);
                 ScreenToClient(hwnd,&pos);
-                if (browser.open) { SetCursor(LoadCursorW(nullptr,IDC_ARROW)); return TRUE; }
+                if (browser.open) {
+                    SetCursor(LoadCursorW(nullptr,browser.clickable(float(pos.x),float(pos.y))?IDC_HAND:IDC_ARROW));
+                    return TRUE;
+                }
                 if (gallery.open) {
                     int hit=gallery.hit(float(pos.x),float(pos.y));
                     SetCursor(LoadCursorW(nullptr,hit>=(gallery.preview?themeCount:0)?IDC_HAND:IDC_ARROW));
                     return TRUE;
                 }
                 auto cursor=pos.y<renderer.bar || pos.y>=content.y+content.h ? IDC_ARROW : IDC_IBEAM;
-                if (chrome.hit(float(pos.x),float(pos.y))) cursor=IDC_HAND;
+                if (chrome.hit(float(pos.x),float(pos.y)) ||
+                    (pos.y<renderer.bar && pos.x>=chrome.tabStart && pos.x<chrome.tabStart+chrome.count*chrome.tabWidth))
+                    cursor=IDC_HAND;
                 if (!tabs.empty()) if (auto node=tabs[current].dividerAt(float(pos.x),float(pos.y)))
                     cursor=node->stacked?IDC_SIZENS:IDC_SIZEWE;
                 SetCursor(LoadCursorW(nullptr,cursor));
@@ -1722,6 +1467,13 @@ class Window {
                 if (!gallery.open && !browser.open) character(wchar_t(wp),msg==WM_SYSCHAR && !pressed(VK_RMENU));
                 return 0;
             case WM_MOUSEWHEEL: scroll(wp,lp); return 0;
+            case WM_XBUTTONDOWN:
+                if (browser.open) {
+                    auto vk=GET_XBUTTON_WPARAM(wp)==XBUTTON1?VK_LEFT:VK_RIGHT;
+                    browserAction(browser.key(hwnd,vk,false,false,true));
+                    return TRUE;
+                }
+                break;
             case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: case WM_LBUTTONUP: case WM_RBUTTONDOWN: case WM_RBUTTONUP:
             case WM_MBUTTONDOWN: case WM_MBUTTONUP: case WM_MOUSEMOVE:
                 mouse(msg,GET_X_LPARAM(lp),GET_Y_LPARAM(lp),wp); return 0;

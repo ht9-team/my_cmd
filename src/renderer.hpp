@@ -11,7 +11,7 @@ struct Rect {
     bool contains(float px,float py) const { return px>=x && py>=y && px<x+w && py<y+h; }
     D2D1_RECT_F bounds() const { return {x,y,x+w,y+h}; }
 };
-enum class Icon { Terminal, Link, Plus, Down, Up, Close, Split, Search, Folder, Palette, Dots, Pin, Tabs };
+enum class Icon { Terminal, Link, Plus, Down, Up, Close, Split, Search, Folder, Palette, Dots, Pin, Tabs, Back, Forward };
 struct Selection {
     Point start, end;
     bool contains(int x,int y) const;
@@ -26,7 +26,7 @@ class Renderer {
     Ptr<ID2D1DCRenderTarget> printTarget;
     ID2D1RenderTarget* target=nullptr;
     Ptr<ID2D1SolidColorBrush> brush;
-    Ptr<IDWriteTextFormat> regular, bold, italic, boldItalic, label, heading, mini, subtitle;
+    Ptr<IDWriteTextFormat> regular, bold, italic, boldItalic, label, heading, mini, subtitle, pathLabel;
     bool fixedPitch=true;
     Ptr<IDWriteTextFormat> format(const wchar_t* name, float size, bool strong,bool slanted=false);
     void draw(std::wstring_view text, Rect rect, uint32_t color, IDWriteTextFormat* font, float opacity=1,bool colorFont=false);

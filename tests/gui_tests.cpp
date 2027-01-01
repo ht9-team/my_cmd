@@ -375,6 +375,10 @@ static void preview(App& app,const wchar_t* exe) {
     app.send(WM_COMMAND,PinTab);
     nameTab(app,L"");
     if (app.caption().find(L"构建与发布")!=std::wstring::npos) throw std::runtime_error("Clear custom title");
+    // The top padding over the close glyph must only select the tab.
+    app.send(WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(204,4));
+    app.send(WM_LBUTTONUP,0,MAKELPARAM(204,4));
+    if (app.caption().find(L"[1/2]")==std::wstring::npos) throw std::runtime_error("Close glyph hit bounds");
     app.send(WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(55,20));
     app.send(WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(280,20));
     app.send(WM_LBUTTONUP,0,MAKELPARAM(280,20));
@@ -399,12 +403,26 @@ static void preview(App& app,const wchar_t* exe) {
     PostMessageW(preferences,WM_COMMAND,IDOK,0);
     app.wait([&]{return !IsWindow(preferences);},"Native preferences save");
     auto palette=dialog(CommandPalette,IDC_QUERY);
-    capture(palette,"commands.bmp");
+    if (capture(palette,"commands.bmp",3,3)!=0x10151F) throw std::runtime_error("Dark picker background");
+    auto row=[&]{return SendDlgItemMessageW(palette,IDC_RESULTS,LB_GETCURSEL,0,0);};
+    SendDlgItemMessageW(palette,IDC_QUERY,WM_KEYDOWN,VK_NEXT,1);
+    if (row()<2) throw std::runtime_error("Page down from query");
+    SendDlgItemMessageW(palette,IDC_QUERY,WM_KEYDOWN,VK_PRIOR,1);
+    if (row()!=0) throw std::runtime_error("Page up from query");
+    SendDlgItemMessageW(palette,IDC_QUERY,WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"does_not_exist_123"));
+    if (IsWindowEnabled(GetDlgItem(palette,IDOK)) || !IsWindowVisible(GetDlgItem(palette,IDC_PICK_EMPTY)))
+        throw std::runtime_error("Empty picker feedback");
+    capture(palette,"empty-picker.bmp");
+    SendDlgItemMessageW(palette,IDC_QUERY,WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"shift+j 窗格"));
+    if (SendDlgItemMessageW(palette,IDC_RESULTS,LB_GETCOUNT,0,0)!=1 ||
+        SendDlgItemMessageW(palette,IDC_RESULTS,LB_GETITEMDATA,0,0)!=NextPane)
+        throw std::runtime_error("Remapped multi-term shortcut");
+    std::cout<<"Picker colors, paging, empty state and remapped multi-term shortcut OK"<<std::endl;
     SendDlgItemMessageW(palette,IDC_QUERY,WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"new_tab"));
     if (SendDlgItemMessageW(palette,IDC_RESULTS,LB_GETCOUNT,0,0)!=1 ||
         SendDlgItemMessageW(palette,IDC_RESULTS,LB_GETITEMDATA,0,0)!=NewTab)
         throw std::runtime_error("Command palette filter");
-    PostMessageW(palette,WM_COMMAND,IDOK,0);
+    PostMessageW(GetDlgItem(palette,IDC_QUERY),WM_KEYDOWN,VK_RETURN,1);
     app.wait([&]{return app.caption().find(L"[3/3]")!=std::wstring::npos;},"Execute command palette selection");
     app.send(WM_COMMAND,CloseTab);
     auto reopened=dialog(Preferences,IDC_HISTORY);
@@ -447,6 +465,12 @@ static void preview(App& app,const wchar_t* exe) {
     press(VK_END);
     press(VK_RETURN);
     app.wait([&]{return capture(app.window,nullptr,5,200)==0xFBF1C7;},"Apply theme in a compact window");
+    auto recent=dialog(RecentTabs,IDC_QUERY);
+    if (capture(recent,"recent-tabs.bmp",3,3)!=0xFBF1C7 ||
+        SendDlgItemMessageW(recent,IDC_RESULTS,LB_GETCOUNT,0,0)<2)
+        throw std::runtime_error("Light picker and recent tabs");
+    PostMessageW(recent,WM_COMMAND,IDCANCEL,0);
+    app.wait([&]{return !IsWindow(recent);},"Cancel light recent tabs picker");
     App restored;
     restored.launch(exe);
     restored.wait([&]{return capture(restored.window,nullptr,5,200)==0xFBF1C7;},"Theme persists in a new process");
@@ -560,6 +584,7 @@ static void checkWorkspace(const wchar_t* exe) {
         a.send(WM_COMMAND,TabHere);
         a.type(L"echo ok>new-here.txt");
         a.wait([&]{return fs::exists(two/L"new-here.txt");},"New local tab inherits directory");
+        nameTab(a,L"临时工具");
         a.send(WM_COMMAND,CloseTab);
         auto stale=filterPanes(a,L"副本",2);
         // Close the referenced tab while the modal picker is pumping messages.
@@ -567,6 +592,23 @@ static void checkWorkspace(const wchar_t* exe) {
         PostMessageW(stale,WM_COMMAND,IDOK,0);
         a.wait([&]{return !IsWindow(stale) && a.caption().find(L"THIRD")!=std::wstring::npos &&
                              a.caption().find(L"[2/2]")!=std::wstring::npos;},"Discard stale pane choice");
+        auto recent=actionDialog(a,RecentTabs,IDC_QUERY);
+        SendDlgItemMessageW(recent,IDC_QUERY,WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"第二个 临时"));
+        if (SendDlgItemMessageW(recent,IDC_RESULTS,LB_GETCOUNT,0,0)!=1)
+            throw std::runtime_error("Match a closed tab by name and directory");
+        PostMessageW(recent,WM_COMMAND,IDOK,0);
+        a.wait([&]{return a.caption().find(L"临时工具")!=std::wstring::npos &&
+                          a.caption().find(L"[3/3]")!=std::wstring::npos;},"Restore older closed tab by name and path");
+        copyPath(two);
+        auto expired=actionDialog(a,RecentTabs,IDC_QUERY);
+        if (SendDlgItemMessageW(expired,IDC_RESULTS,LB_GETCOUNT,0,0)!=1)
+            throw std::runtime_error("Only consumed the chosen history entry");
+        a.send(WM_COMMAND,ReopenTab);
+        PostMessageW(expired,WM_COMMAND,IDOK,0);
+        a.wait([&]{return !IsWindow(expired) && a.caption().find(L"[4/4]")!=std::wstring::npos &&
+                          a.caption().find(L"副本")!=std::wstring::npos;},"Ignore previously restored history choice");
+        a.send(WM_COMMAND,CloseTab);
+        a.send(WM_COMMAND,CloseTab);
         std::cout<<"Duplicate layout, copied paths, original shell state and stale picker selection OK\n";
         b.launch(exe,L"--here \""+four.wstring()+L"\"");
         b.type(L"title OTHER");
@@ -798,6 +840,7 @@ static void checkViewer(const wchar_t* exe) {
     fs::create_directories(dir/L"docs");
     fs::create_directories(dir/L"src");
     fs::create_directories(dir/L"tests");
+    std::ofstream(dir/L"docs"/L"说明 页面.txt",std::ios::binary)<<"Nested file with spaces";
     std::error_code ec;
     fs::remove(dir/L"browse-here.txt",ec);
     fs::copy_file("docs/themes.png",dir/L"themes.png",fs::copy_options::overwrite_existing);
@@ -853,6 +896,22 @@ static void checkViewer(const wchar_t* exe) {
         PostMessageW(dlg,WM_COMMAND,IDOK,0);
         app.wait([&]{return !IsWindow(dlg);},"Confirm preview search");
     };
+    auto location=[&](const wchar_t* target,bool screenshot=false) {
+        int dpi=GetDpiForWindow(app.window);
+        auto point=MAKELPARAM(MulDiv(211,dpi,96),MulDiv(25,dpi,96));
+        PostMessageW(app.window,WM_LBUTTONDOWN,MK_LBUTTON,point);
+        PostMessageW(app.window,WM_LBUTTONUP,0,point);
+        HWND dlg=nullptr;
+        app.wait([&] {
+            dlg=GetWindow(app.window,GW_ENABLEDPOPUP);
+            return dlg && dlg!=app.window && IsWindowVisible(dlg) && GetDlgItem(dlg,IDC_QUERY);
+        },"Open address picker");
+        if (screenshot) capture(dlg,"address.bmp");
+        SendDlgItemMessageW(dlg,IDC_QUERY,WM_SETTEXT,0,reinterpret_cast<LPARAM>(target));
+        PostMessageW(dlg,WM_COMMAND,IDOK,0);
+        app.wait([&]{return !IsWindow(dlg);},"Confirm address");
+    };
+    auto travel=[&](WORD button) {app.send(WM_XBUTTONDOWN,MAKEWPARAM(0,button));};
     ready(L"README.md");
     capture(app.window,"markdown.bmp");
     press(VK_END);
@@ -872,6 +931,17 @@ static void checkViewer(const wchar_t* exe) {
     press(VK_F4);
     ready(L"源码");
     capture(app.window,"source.bmp");
+    location(L"docs/说明 页面.txt",true);
+    ready(L"说明 页面.txt");
+    capture(app.window,"nested.bmp");
+    travel(XBUTTON1);
+    ready(L"源码");
+    travel(XBUTTON2);
+    ready(L"说明 页面.txt");
+    location(L"不可访问/absent.txt");
+    ready(L"说明 页面.txt");
+    travel(XBUTTON1);
+    ready(L"源码");
     find(true,L"NoTeS.TXT",1);
     ready(L"Notes.txt");
     capture(app.window,"text.bmp");
@@ -902,6 +972,13 @@ static void checkViewer(const wchar_t* exe) {
     press(VK_F8);
     ready(L"trace.log [2/");
     if (app.caption().find(L"匹配")!=std::wstring::npos) throw std::runtime_error("Stale page match");
+    press(VK_F5);
+    ready(L"trace.log [2/");
+    location(L"docs/说明 页面.txt");
+    ready(L"说明 页面.txt");
+    travel(XBUTTON1);
+    ready(L"trace.log [2/");
+    std::cout<<"Back/forward, missing paths, Markdown source and refreshed log page OK\n";
     std::cout<<"File picker, case filter, Markdown table, F3, image zoom and page search OK\n";
     app.send(WM_COMMAND,Copy);
     if (!checkClipboard(app.window,L"path=src/preview.cpp") || checkClipboard(app.window,L"event 0 "))

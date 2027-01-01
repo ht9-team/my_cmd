@@ -19,6 +19,7 @@ struct Chrome {
     const Button* hit(float x,float y) const;
     void layout(const Renderer& r,float width,size_t current,size_t total,bool search);
     void draw(Renderer& r,const Settings& colors,bool matchCase,std::wstring_view counter) const;
+    Rect tabClose(const Renderer& r,size_t slot) const;
     void tab(Renderer& r,const Settings& colors,size_t slot,std::wstring_view title,
              bool active,bool remote,bool unread,bool pinned) const;
 };

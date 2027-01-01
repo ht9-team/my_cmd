@@ -8,13 +8,22 @@ implemented 表示实现已入库，验收结果以对应提交的 Windows CI �
 
 ## Current Capabilities
 
+### 命令入口、主题化查找和按需恢复 · implemented
+- src/commands.cpp 将固定组合键与 src/shortcuts.hpp 的可配置绑定汇入可用命令列表。src/menus.cpp 创建独立启动菜单和分组主菜单。src/chrome.cpp 让标签关闭绘制和命中共用坐标。
+- src/picker.cpp 为命令、窗格、关闭历史、文件、页内文字和地址选择提供原生 Win32 列表。保留完整行文本，按主题绘制分列结果、当前选择和空状态。高对比度使用系统色。名称查找支持不分大小写的多词交集，正文仍依照原文匹配。
+- src/panes.cpp 管理分屏树、快照和每窗口最近 10 个关闭标签。Ctrl+Alt+H 按名称和本地目录筛选，恢复前重新按编号定位，成功后移除该项。窗口关闭即清空历史，远程会话仍需手动重连。
+
+### 浏览路径与前进后退 · implemented
+- src/navigation.hpp 维护有限的目录导航记录，src/browser.cpp 处理地址输入、Alt 方向键、侧键和工具栏。只在 src/preview.cpp 后台枚举成功后提交导航，保留原来的选中文件、页码与源码模式。每个方向最多 32 条，退出预览清空，不保存图片缩放和滚动位置。
+- tests/core_tests.cpp 验证命令、原生菜单和目录历史边界，tests/gui_tests.cpp 驱动深浅色查找、恢复非最近项、过期选择、无效路径、跨目录往返和日志刷新。仍需桌面高对比度和混合 DPI 验证。
+
 ### 标签管理、窗格定位与布局恢复 · implemented
 - src/main.cpp 和 src/chrome.cpp 提供右键菜单、双击改名、固定分组、组内排序和查找窗格。选择器按窗格编号重新定位，忽略在对话框打开期间已经退出的目标。
 - 放大时保留原分屏几何信息供方向键导航，隐藏窗格继续处理输出，免去不必要的重绘。复制布局和在当前目录新建标签均启动独立会话，复制目录使用现有 Windows 目录跟踪机制。
 - src/workspace.cpp 用可选字段保存名称、固定和放大状态，按固定分组还原时同步调整活动索引。tests/core_tests.cpp 覆盖旧格式、中文及代理对边界，tests/gui_tests.cpp 覆盖分屏复制、命名工作区、多窗口恢复、撤销关闭和失效选择。WSL 仍使用启动目录，远程连接须手动重连。
 
 ### 预览查找与图片查看 · implemented
-- src/preferences.cpp 将原生命令面板的输入和列表复用于文件定位与正文查找。Ctrl+P 按当前目录内的名称查找，Ctrl+F 按文字查找当前页，可区分大小写。对话框显示前 200 项。
+- src/picker.cpp 将原生命令面板的输入和列表复用于文件定位与正文查找。Ctrl+P 按当前目录内的名称查找，Ctrl+F 按文字查找当前页，可区分大小写。对话框显示前 200 项。
 - src/document.cpp 在每个文本块或表格单元格内按 UTF-16 位置记录最多 10,000 处非重叠匹配。src/browser.cpp 用 DirectWrite 定位并高亮当前结果。F3 和 Shift+F3 循环跳转，换文件、切换源码和翻页时重置。长文本按批排版。
 - 图片支持 1 键原始像素、0 键适应窗口和鼠标位置缩放。窗口打印单独创建位图，保留屏幕缓存。
 - tests/core_tests.cpp 检查中文、补充字符、表格、大小写和结果数量。tests/gui_tests.cpp 驱动原生查找、文件定位、图片复位与跨页结果清理，截图供复核。
@@ -38,7 +47,7 @@ implemented 表示实现已入库，验收结果以对应提交的 Windows CI �
 - tests/core_tests.cpp 覆盖单字节分段、超限恢复、颜色和两万行搜索。tests/gui_tests.cpp 验证真实终端图像输出及 13 个标签缩减后的线程回收。
 
 ### 图形设置、命令面板和快捷键 · implemented
-- src/preferences.cpp 和 src/app.rc 提供原生对话框。命令面板可按中文名称或英文标识筛选。src/shortcuts.hpp 维护 14 项 Ctrl+Shift 字母绑定，菜单与终端共用配置。
+- src/preferences.cpp、src/picker.cpp 和 src/app.rc 提供原生对话框。命令面板可按中文名称或英文标识筛选。src/shortcuts.hpp 维护 14 项 Ctrl+Shift 字母绑定，菜单与终端共用配置。
 - src/settings.cpp 按字段更新 TOML，保留注释和连接定义。替换文件前重读并检查范围与按键冲突。写权限不足时保留旧文件，其他窗口需要主动重载。
 - tests/core_tests.cpp 检查特殊字符、注释和快捷键冲突，tests/gui_tests.cpp 驱动原生设置与命令筛选并截图。
 
@@ -114,6 +123,7 @@ GUI、会话和终端核心均使用 C++20，系统 API 提供窗口、输入、
 Windows x64 构建及核心、GUI 集成测试在 GitHub Actions 执行。Windows 便携程序只需 my_cmd.exe，配置模板和许可证内嵌。发布时另附 Linux x64 musl 命令行客户端、两平台 UPX 版和 SHA-256 清单。
 
 ## Change Log
+- 2027-01-01 v0.13.0 重组命令和菜单、分离窗格与选择器模块，增加按名称恢复关闭标签、路径跳转与目录历史。
 - 2026-12-31 v0.12.0 支持标签命名与固定、窗格查找与放大、复制分屏布局和当前目录操作，保留旧会话兼容性。
 - 2026-12-30 v0.11.0 支持按文件名定位、查找当前页、表格和源码高亮跳转、图片原始尺寸和鼠标位置缩放。
 - 2026-12-30 v0.10.0 增加终端样式、组合字符、光标和输入法处理、滚动历史压缩及文本导出，发布复用同一提交的已测文件。

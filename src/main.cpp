@@ -60,10 +60,12 @@ class Window {
     bool searchOutdated=true,searchScheduled=false;
     std::wstring lastQuery;
     std::wstring feedback;
+    UINT_PTR feedbackPane=0;
     unsigned clickCount=0;
     DWORD lastClick=0;
     Point lastPoint;
     void notice(std::wstring text) {
+        feedbackPane=model.tabs.empty()?0:active().id;
         feedback=std::move(text);
         SetTimer(hwnd,1,1900,nullptr);
         redraw();
@@ -73,7 +75,7 @@ class Window {
     UINT_PTR inputPane=0;
     bool hasFocus=false,composing=false,blinkTimer=false,blinkOff=false;
     bool selecting=false, mouseDown=false;
-    int wheel=0;
+    int tabWheel=0,zoomWheel=0,galleryWheel=0,browserWheel=0;
     Pane& active() { return *model.tabs[model.current].focus; }
     int cols(Rect r) const { return std::max(2,int((r.w-2*renderer.gutter)/renderer.cell)); }
     int rows(Rect r) const { return std::max(1,int((r.h-2*renderer.gutter)/renderer.line)); }
@@ -403,6 +405,7 @@ class Window {
         selecting=mouseDown=false;
         high=0;
         model.focus(index,p);
+        if (feedbackPane && active().id!=feedbackPane) feedback.clear();
         layout();
     }
     bool startTracking() try {
@@ -774,15 +777,20 @@ class Window {
                 break;
             case MoveTabLeft: case MoveTabRight:
                 if (GetCapture()==hwnd) ReleaseCapture();
-                if (model.moveOne(id==MoveTabRight)) layout();
+                if (model.moveOne(id==MoveTabRight)) {
+                    feedback.clear();
+                    layout();
+                }
                 else notice(L"已到当前标签组边界");
                 break;
             case CloseOthers: case CloseToLeft: case CloseToRight:
                 if (GetCapture()==hwnd) ReleaseCapture();
-                if (auto count=model.closeGroup(hwnd,id)) {
+                if (auto count=model.closeGroup(hwnd,id); !count) {
+                    notice(L"标签或窗格已变化，请重新选择");
+                } else if (*count) {
                     focus(model.current);
                     saveWindow();
-                    notice(L"已关闭 "+std::to_wstring(count)+L" 个标签"+settings.keys.label(RecentTabs,L"    最近关闭    "));
+                    notice(L"已关闭 "+std::to_wstring(*count)+L" 个标签"+settings.keys.label(RecentTabs,L"    最近关闭    "));
                 }
                 break;
             case ResetDividers:
@@ -1032,6 +1040,7 @@ class Window {
                         model.tabs[target].options.pinned==model.tabs[model.current].options.pinned) {
                         movingTab=target;
                         model.moveCurrent(target);
+                        feedback.clear();
                         layout();
                     }
                 }
@@ -1081,10 +1090,8 @@ class Window {
                 else { dragging=node; SetCapture(hwnd); }
                 return;
             }
-            for (Pane* p:model.tabs[model.current].panes()) if (p->box.contains(float(x),float(y))) {
-                if (p!=&active()) focus(model.current,p);
-                break;
-            }
+            if (auto p=model.tabs[model.current].root->paneAt(float(x),float(y));p && p!=&active())
+                focus(model.current,p);
         }
         auto& p=active();
         if (!selecting && !mouseDown && !p.box.contains(float(x),float(y))) return;
@@ -1137,38 +1144,51 @@ class Window {
         }
     }
     void scroll(WPARAM wp,LPARAM lp) {
-        wheel+=GET_WHEEL_DELTA_WPARAM(wp);
-        int steps=wheel/WHEEL_DELTA;
-        wheel%=WHEEL_DELTA;
-        if (!steps) return;
+        // High-resolution wheels deliver fractional detents. Keep them local
+        // to their destination instead of applying a remainder to another pane.
+        auto consume=[wp](int& remainder) {
+            remainder+=GET_WHEEL_DELTA_WPARAM(wp);
+            auto steps=remainder/WHEEL_DELTA;
+            remainder%=WHEEL_DELTA;
+            return steps;
+        };
+        POINT pos{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
+        ScreenToClient(hwnd,&pos);
         if (browser.open) {
-            POINT pos{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
-            ScreenToClient(hwnd,&pos);
-            browser.wheel(float(pos.x),float(pos.y),steps,(wp&MK_CONTROL)!=0);
-            caption();
-            redraw();
+            if (auto steps=consume(browserWheel)) {
+                browser.wheel(float(pos.x),float(pos.y),steps,(wp&MK_CONTROL)!=0);
+                caption();
+                redraw();
+            }
             return;
         }
-        if (gallery.open) return previewTheme(gallery.index-steps*gallery.columns);
-        if (wp&MK_CONTROL) return zoom(steps);
-        POINT where{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
-        ScreenToClient(hwnd,&where);
-        if (where.y<renderer.bar) {
-            focus((model.current+(steps>0?model.tabs.size()-1:1))%model.tabs.size());
+        if (gallery.open) {
+            if (auto steps=consume(galleryWheel)) previewTheme(gallery.index-steps*gallery.columns);
             return;
         }
-        auto& p=active();
-        if (p.screen.mouseMode && !(wp&MK_SHIFT)) {
-            POINT pos{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
-            ScreenToClient(hwnd,&pos);
-            auto [x,y]=point(p,pos.x,pos.y);
+        if (wp&MK_CONTROL) {
+            if (auto steps=consume(zoomWheel)) zoom(steps);
+            return;
+        }
+        if (!client.contains(float(pos.x),float(pos.y))) return;
+        if (pos.y<renderer.bar) {
+            if (auto steps=consume(tabWheel))
+                focus((model.current+(steps>0?model.tabs.size()-1:1))%model.tabs.size());
+            return;
+        }
+        auto target=model.tabs[model.current].root->paneAt(float(pos.x),float(pos.y));
+        if (!target) return;
+        auto steps=consume(target->wheelRemainder);
+        if (!steps) return;
+        if (target->screen.mouseMode && !(wp&MK_SHIFT)) {
+            auto [x,y]=point(*target,pos.x,pos.y);
             for (int i=0;i<std::abs(steps);++i)
-                p.send(mouseSequence(steps>0?64:65,x,y,false,p.screen.mouseSgr));
+                target->send(mouseSequence(steps>0?64:65,x,y,false,target->screen.mouseSgr));
         } else {
-            p.selection.reset();
-            p.screen.scrollView(steps*3);
-            redraw();
+            target->selection.reset();
+            target->screen.scrollView(steps*3);
         }
+        redraw();
     }
     LRESULT message(UINT msg,WPARAM wp,LPARAM lp) {
         switch (msg) {

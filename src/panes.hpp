@@ -14,6 +14,7 @@ struct Pane {
     std::unique_ptr<Session> session;
     std::optional<Selection> selection;
     bool remote=false;
+    int wheelRemainder=0;
     ShellKind kind;
     std::filesystem::path directory,pendingDirectory;
     const std::filesystem::path& cwd() {
@@ -51,6 +52,12 @@ struct Node {
         if (pane) return pane->id==key?pane.get():nullptr;
         if (auto match=first->findPane(key)) return match;
         return second->findPane(key);
+    }
+    Pane* paneAt(float x,float y) const {
+        // A zoomed pane fills the content area outside its normal split bounds.
+        if (pane) return pane->box.contains(x,y)?pane.get():nullptr;
+        if (auto match=first->paneAt(x,y)) return match;
+        return second->paneAt(x,y);
     }
     Node* barAt(float x,float y) {
         if (pane || !bounds.contains(x,y)) return nullptr;

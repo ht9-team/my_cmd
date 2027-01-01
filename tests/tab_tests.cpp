@@ -32,7 +32,7 @@ void checkTabManagement(const wchar_t* exe) {
         },"Correct tab title and ordinal");
     };
     auto command=[&](Action action) { app.send(WM_COMMAND,action); };
-    auto close=[&](Action action,bool accept) {
+    auto close=[&](Action action,bool accept,bool changeOrder=false) {
         PostMessageW(app.window,WM_COMMAND,action,0);
         HWND dlg=nullptr;
         app.wait([&]{
@@ -41,6 +41,7 @@ void checkTabManagement(const wchar_t* exe) {
         },"Confirm bulk close");
         if (LOWORD(SendMessageW(dlg,DM_GETDEFID,0,0))!=IDNO)
             throw std::runtime_error("Bulk close must default to No");
+        if (changeOrder) command(MoveTabRight);
         PostMessageW(dlg,WM_COMMAND,accept?IDYES:IDNO,0);
         app.wait([&]{return !IsWindow(dlg);},"Dismiss bulk close confirmation");
     };
@@ -74,6 +75,50 @@ void checkTabManagement(const wchar_t* exe) {
         throw std::runtime_error("Right click quick copy");
     std::cout<<"History jump, latest button, keyboard menu, Shift+right click and quick copy OK\n";
 
+    command(Right);
+    app.type(L"title KEYBOARD_PANE");
+    expect(L"KEYBOARD_PANE",L"(2)");
+    auto wheel=[&](int x,int delta) {
+        POINT pos{x,rc.bottom/2};
+        ClientToScreen(app.window,&pos);
+        app.send(WM_MOUSEWHEEL,MAKEWPARAM(0,WORD(delta)),MAKELPARAM(pos.x,pos.y));
+    };
+    auto scrolled=[&] {
+        PostMessageW(app.window,WM_COMMAND,CommandPalette,0);
+        HWND dlg=nullptr;
+        app.wait([&]{
+            dlg=GetWindow(app.window,GW_ENABLEDPOPUP);
+            return dlg && dlg!=app.window && IsWindowVisible(dlg) && GetDlgItem(dlg,IDC_QUERY);
+        },"Inspect scroll commands");
+        SendDlgItemMessageW(dlg,IDC_QUERY,WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"scroll bottom"));
+        bool result=SendDlgItemMessageW(dlg,IDC_RESULTS,LB_GETITEMDATA,0,0)==ScrollBottom;
+        PostMessageW(dlg,WM_COMMAND,IDCANCEL,0);
+        app.wait([&]{return !IsWindow(dlg);},"Dismiss scroll commands");
+        return result;
+    };
+    // Fractional wheel deltas on different panes must not combine.
+    wheel(rc.right*3/4,WHEEL_DELTA/2);
+    wheel(rc.right/4,WHEEL_DELTA/2);
+    command(NextPane);
+    if (scrolled()) throw std::runtime_error("Wheel remainder crossed pane boundary");
+    command(NextPane);
+    wheel(rc.right/4,WHEEL_DELTA/2);
+    expect(L"KEYBOARD_PANE",L"(2)");
+    command(NextPane);
+    if (!scrolled()) throw std::runtime_error("Fractional wheel not delivered to hovered pane");
+    command(NextPane);
+    wheel(rc.right/4,WHEEL_DELTA*80);
+    app.type(L"echo RIGHT_FOCUS_OK & title RIGHT_FOCUS");
+    expect(L"RIGHT_FOCUS",L"(2)");
+    app.wait([&]{return contains(L"RIGHT_FOCUS_OK");},"Keyboard focus remains in right pane");
+    command(NextPane);
+    if (!contains(L"FIRST_VISIBLE_LINE")) throw std::runtime_error("Inactive split failed to scroll");
+    command(ScrollBottom);
+    command(NextPane);
+    command(ClosePane);
+    expect(L"HISTORY_TEST",L"");
+    std::cout<<"Pointer-directed scrolling, independent fractional wheel deltas and split focus OK\n";
+
     nameTab(app,L"项目主页");
     command(PinTab);
     auto add=[&](const wchar_t* name) { command(NewTab); nameTab(app,name); };
@@ -98,6 +143,13 @@ void checkTabManagement(const wchar_t* exe) {
     capture(app.window,"managed-tabs.bmp");
     close(CloseOthers,false);
     expect(L"运行日志",L"[3/4]");
+    // Reorder while the native modal loop is running. The old target set
+    // is stale even though the original pane is still focused.
+    close(CloseToRight,true,true);
+    expect(L"运行日志",L"[4/4]");
+    command(MoveTabLeft);
+    expect(L"运行日志",L"[3/4]");
+    std::cout<<"Stale group confirmation leaves all tabs open OK\n";
     close(CloseToRight,true);
     expect(L"运行日志",L"[3/3]");
     close(CloseToLeft,true);

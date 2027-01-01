@@ -9,7 +9,7 @@ implemented 表示实现已入库，验收结果以对应提交的 Windows CI �
 ## Current Capabilities
 
 ### 终端菜单、标签整理与文件布局记忆 · implemented
-- src/menus.cpp 与 src/browser_menu.cpp 复用 Win32 原生菜单。Shift+右键和 Shift+F10 打开终端菜单，普通右键默认仍快速复制或粘贴。src/terminal_edit.cpp 在确认后由窗口复核粘贴目标。src/chrome.cpp 增加回到最新输出按钮。
+- src/menus.cpp 与 src/browser_menu.cpp 复用 Win32 原生菜单。Shift+右键和 Shift+F10 打开终端菜单，普通右键默认仍快速复制或粘贴。src/terminal_edit.cpp 在确认后由窗口复核粘贴目标。src/chrome.cpp 增加回到最新输出按钮。src/panes.hpp 对分屏按坐标命中，各自累计高精度滚轮增量，不切换输入焦点。
 - src/tab_manager.cpp 管理访问顺序、固定边界、组内移动、分隔线重置和关闭计划。关闭左侧、右侧或其他标签会排除当前和固定标签，确认后再次比对所有待关闭窗格标识。最近关闭仍保留十条布局。src/launcher.cpp 管理程序启动与分屏树重建。
 - src/browser_layout.cpp 将六种排序、侧栏宽度和显隐保存到本地 FileBrowser.toml，按字段合并跨进程修改。src/local_state.hpp 统一目录收藏和布局文件的互斥写入。Ctrl+F9 恢复默认，损坏或未知版本的记录保留原样。
 - tests/tab_tests.cpp 使用真实窗口、菜单、确认框和终端输出验证交互。tests/gui_tests.cpp 另启进程检查布局读写、关闭持久化和重置。tests/core_tests.cpp 检查菜单状态、写锁、无效文件和旧配置。

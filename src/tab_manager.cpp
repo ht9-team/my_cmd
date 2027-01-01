@@ -101,7 +101,7 @@ void TabManager::remove(size_t index,bool remember) {
     tabs.erase(tabs.begin()+index);
     if (!tabs.empty() && (index<current || current==tabs.size())) --current;
 }
-size_t TabManager::closeGroup(HWND owner,unsigned action) {
+std::optional<size_t> TabManager::closeGroup(HWND owner,unsigned action) {
     auto anchor=tabs[current].focus->id;
     auto plan=targets(*this,action);
     if (plan.indices.empty()) return 0;
@@ -114,7 +114,7 @@ size_t TabManager::closeGroup(HWND owner,unsigned action) {
     // Never apply an old selection to a different set of sessions.
     if (!IsWindow(owner) || tabs.empty()) return 0;
     if (tabs[current].focus->id!=anchor || targets(*this,action)!=plan)
-        throw std::runtime_error("标签或窗格已变化，请重新选择");
+        return std::nullopt;
     for (auto it=plan.indices.rbegin();it!=plan.indices.rend();++it) remove(*it,true);
     return plan.indices.size();
 }

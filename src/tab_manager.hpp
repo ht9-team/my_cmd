@@ -16,7 +16,8 @@ struct TabManager {
     bool moveOne(bool right);
     void rename(HWND owner,const Settings& settings);
     void remove(size_t index,bool remember);
-    size_t closeGroup(HWND owner,unsigned action);
+    // nullopt indicates the confirmed target set became stale.
+    std::optional<size_t> closeGroup(HWND owner,unsigned action);
     void resetDividers();
 private:
     uint64_t visits=0;
